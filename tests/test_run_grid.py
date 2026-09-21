@@ -1,0 +1,93 @@
+"""Tests for experiments/run_grid.py and sage.utils.checkpoint (run_one needs data/raw/ETTh1.csv)."""
+
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments"))
+import run_grid as rg  # noqa: E402
+
+from sage.data.ett import DATA_ROOT  # noqa: E402
+from sage.utils.checkpoint import load_run_model, split_label  # noqa: E402
+from sage.utils.config import load_config  # noqa: E402
+from tests.helpers import write_run  # noqa: E402
+
+needs_data = pytest.mark.skipif(not (DATA_ROOT / "ETTh1.csv").exists(), reason="run scripts/download_data.py")
+
+
+def test_midsem_grid_size_and_extra():
+    specs = rg.build_specs(load_config("configs/midsem.yaml"))
+    assert len(specs) == 43 == len({s.run_id for s in specs})
+    main = [s for s in specs if s.L == 96]
+    assert len(main) == 2 * 2 * 2 * 5  # datasets x H x seeds x (2 baselines + 3 routers)
+    extra = [s for s in specs if s.L == 336]
+    assert {(s.dataset, s.H, s.seed, s.label) for s in extra} == {
+        ("ETTh1", 96, 0, l) for l in ("mamba_only", "transformer_only", "sage_learned")
+    }
+    assert "random" not in {s.router for s in specs}
+    assert specs[0].seed == 0 and all(s.seed == 0 for s in specs[:20])  # seed 0 completes first
+    assert specs[0].run_id == "ETTh1_mamba_only_L96_H96_s0"
+
+
+def test_midsem_hyperparameters():
+    cfg = load_config("configs/midsem.yaml")
+    assert (cfg["model"]["d_model"], cfg["model"]["n_layers"], cfg["data"]["batch_size"]) == (128, 2, 32)
+    assert (cfg["train"]["max_epochs"], cfg["train"]["patience"]) == (20, 3)
+
+
+def test_filter_terms_are_anded():
+    specs = rg.build_specs(load_config("configs/midsem.yaml"))
+    sel = rg.filter_specs(specs, "ETTh1,sage_learned,H96")
+    assert {s.run_id for s in sel} == {
+        "ETTh1_sage_learned_L96_H96_s0", "ETTh1_sage_learned_L96_H96_s1", "ETTh1_sage_learned_L336_H96_s0"}
+    assert rg.filter_specs(specs, None) == specs
+    assert rg.filter_specs(specs, "L336,ETTm1") == []
+
+
+def test_csv_append_and_done(tmp_path):
+    path = tmp_path / "sub" / "results.csv"
+    assert rg.read_done(path) == set()
+    row = {k: 1 for k in rg.FIELDS}
+    rg.append_row(path, {**row, "run_id": "a"})
+    rg.append_row(path, {**row, "run_id": "b"})
+    assert rg.read_done(path) == {"a", "b"}
+    assert path.read_text().count("run_id") == 1  # header written once
+
+
+def test_window_counts_match_readme():
+    assert rg.split_windows("ETTh1", 96, 96) == (8449, 2785)
+    assert rg.split_windows("ETTm1", 96, 96) == (34369, 11425)
+
+
+def test_split_label_roundtrip():
+    assert split_label("mamba_only") == ("mamba_only", None)
+    assert split_label("sage_length_based") == ("sage_ts", "length_based")
+    for router in ("learned", "wavelet_only", "length_based", "random"):
+        spec = rg.RunSpec("ETTh1", "sage_ts", router, 96, 96, 0)
+        assert split_label(spec.label) == ("sage_ts", router)
+
+
+def test_load_run_model_roundtrip(tmp_path):
+    for model, router in (("sage_ts", "wavelet_only"), ("mamba_only", None), ("transformer_only", None)):
+        m, meta = write_run(tmp_path / f"{model}", model, router)
+        loaded, meta2 = load_run_model(tmp_path / f"{model}", "cpu")
+        x = torch.randn(2, 96, 7)
+        assert meta2["model"] == model and not loaded.training
+        assert torch.allclose(m.eval()(x), loaded(x), atol=1e-6)
+
+
+@needs_data
+def test_run_one_and_resume(tmp_path):
+    cfg = load_config("configs/tiny.yaml")
+    cfg["model"].update(d_model=16, d_ff=32, n_heads=2)
+    cfg["train"].update(max_epochs=1, max_train_batches=2)
+    spec = rg.RunSpec("ETTh1", "transformer_only", None, 96, 96, 0)
+    row = rg.run_one(spec, cfg, torch.device("cpu"), tmp_path, resume=False)
+    assert set(row) == set(rg.FIELDS) and row["epochs_run"] == 1 and row["mse"] > 0
+    ck = tmp_path / "ckpt" / spec.run_id
+    assert {p.name for p in ck.iterdir()} >= {"best.pt", "last.pt", "meta.json", "history.json"}
+    cfg["train"]["max_epochs"] = 2  # an "interrupted" run continues instead of restarting
+    row2 = rg.run_one(spec, cfg, torch.device("cpu"), tmp_path, resume=True)
+    assert row2["epochs_run"] == 2

@@ -1,0 +1,24 @@
+{
+  "run_id": "ETTh1_mamba_only_L96_H96_s0",
+  "dataset": "ETTh1",
+  "model": "mamba_only",
+  "router": null,
+  "L": 96,
+  "H": 96,
+  "seed": 0,
+  "model_cfg": {
+    "patch_len": 16,
+    "stride": 8,
+    "d_model": 64,
+    "n_layers": 1,
+    "d_ff": 256,
+    "n_heads": 8,
+    "dropout": 0.1
+  },
+  "sage_cfg": {
+    "use_exchange": true,
+    "ent_weight": 0.01,
+    "ent_warmup_epochs": 2
+  },
+  "max_rows": 2000
+}

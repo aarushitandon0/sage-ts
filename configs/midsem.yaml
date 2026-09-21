@@ -1,0 +1,22 @@
+# Mid-sem grid: ETTh1/ETTm1, L=96, H in {96, 192}, seeds {0, 1}, plus one long-lookback data point.
+# Run: python experiments/run_grid.py --config configs/midsem.yaml --device cuda
+data:
+  batch_size: 32
+model:
+  d_model: 128
+  n_layers: 2
+  d_ff: 256
+  n_heads: 8
+  dropout: 0.1
+train:
+  max_epochs: 20
+  patience: 3
+grid:
+  datasets: [ETTh1, ETTm1]
+  models: [mamba_only, transformer_only, sage_ts]
+  routers: [learned, wavelet_only, length_based]   # applied to sage_ts only
+  L: [96]
+  H: [96, 192]
+  seeds: [0, 1]
+  extra:                                            # one-off runs outside the cross product
+    - {dataset: ETTh1, L: 336, H: 96, seeds: [0], variants: [mamba_only, transformer_only, sage_learned]}

@@ -15,6 +15,11 @@ DEFAULTS: dict = {
         "max_epochs": 10, "lr": 5.0e-4, "weight_decay": 1.0e-2, "grad_clip": 1.0,
         "patience": 3, "lr_patience": 1, "lr_factor": 0.5, "max_train_batches": None,
     },
+    "grid": {
+        "datasets": ["ETTh1", "ETTm1"], "models": ["mamba_only", "transformer_only", "sage_ts"],
+        "routers": ["learned", "wavelet_only", "length_based"], "L": [96], "H": [96, 192],
+        "seeds": [0, 1], "extra": [],
+    },
     "synthetic": {
         "n_series": 40, "n_val": 6, "n_test": 6, "series_len": 4000, "data_seed": 0,
         "train_stride": 25, "val_stride": 25, "test_stride": 4,
@@ -29,7 +34,7 @@ def load_config(path: str | Path | None) -> dict:
         path: YAML file, or None for pure defaults.
 
     Returns:
-        Merged config dict with sections ``data``, ``model``, ``sage``, ``train``, ``synthetic``.
+        Merged config dict with sections ``data``, ``model``, ``sage``, ``train``, ``grid``, ``synthetic``.
     """
     cfg = copy.deepcopy(DEFAULTS)
     if path is None:
