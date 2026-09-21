@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Run the full mid-sem grid on a Kaggle GPU notebook (Settings -> Internet ON, Accelerator -> GPU).
 #
-#   REPO_URL=https://github.com/<you>/sagets.git bash scripts/kaggle_run.sh
+#   bash scripts/kaggle_run.sh        # optionally REPO_URL=... to override
 #
 # Everything is written under <repo>/results/ (results.csv, ckpt/, tables.md, tables.tex).
 # The grid is resumable: rerun the same command after a session restart and finished runs are skipped
 # (this only helps if results/ survived, e.g. the notebook was saved/committed or the repo dir persisted).
 set -euo pipefail
 
-REPO_URL="${REPO_URL:?set REPO_URL to the git URL of this repo}"
+REPO_URL="${REPO_URL:-https://github.com/aarushitandon0/sage-ts.git}"
 WORK_DIR="${WORK_DIR:-/kaggle/working}"
 REPO_DIR="${REPO_DIR:-$WORK_DIR/sagets}"
 
