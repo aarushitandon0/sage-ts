@@ -38,6 +38,8 @@ class SyntheticSeries:
         spike_starts: start index of every periodic spike (A) or primary spike (B).
         echo_starts: start index of every echo (B only), aligned with the primaries that have one.
         echo_sources: the primary start for each entry in ``echo_starts``.
+        spike_component: (T,) float32, the pulses added to the calm base (values - spike_component
+            is the calm signal; used for the spike-blind reference forecast).
     """
 
     values: np.ndarray
@@ -46,6 +48,7 @@ class SyntheticSeries:
     spike_starts: list[int]
     echo_starts: list[int]
     echo_sources: list[int]
+    spike_component: np.ndarray
 
 
 def _base(rng: np.random.Generator, T: int) -> np.ndarray:
@@ -71,7 +74,8 @@ def generate_series(task: str, rng: np.random.Generator, T: int = 4000) -> Synth
     Returns:
         A :class:`SyntheticSeries`.
     """
-    x = _base(rng, T)
+    base = _base(rng, T)
+    x = base.copy()
     target = np.zeros(T, bool)
     primary = np.zeros(T, bool)
     starts: list[int] = []
@@ -101,7 +105,8 @@ def generate_series(task: str, rng: np.random.Generator, T: int = 4000) -> Synth
             s += int(rng.uniform(500, 900))
     else:
         raise ValueError(f"task must be one of {TASKS}, got {task!r}")
-    return SyntheticSeries(x.astype(np.float32), target, primary, starts, echo_starts, echo_sources)
+    x = x.astype(np.float32)
+    return SyntheticSeries(x, target, primary, starts, echo_starts, echo_sources, x - base.astype(np.float32))
 
 
 def dilate(mask: np.ndarray, pad: int = MASK_PAD) -> np.ndarray:
@@ -196,6 +201,13 @@ class SyntheticDataset(Dataset):
     def calm_masks(self) -> np.ndarray:
         """(len, H) bool calm masks for every window."""
         return np.stack([self.calm_mask(i) for i in range(len(self))])
+
+    def spike_blind_forecast(self, idx: int) -> np.ndarray:
+        """(H, 1) reference forecast: the true calm signal with every spike removed."""
+        k, st = self._loc(idx)
+        s = self.series[k]
+        sl = slice(st + self.L, st + self.L + self.H)
+        return (s.values[sl] - s.spike_component[sl])[:, None]
 
 
 def echo_only_windows(ds: SyntheticDataset) -> np.ndarray:

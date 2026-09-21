@@ -114,3 +114,17 @@ def test_calm_mask_excludes_primaries():
         prim = ds.series[k].primary_pulse[st + L : st + L + H]
         assert not (calm[i] & prim).any()
         assert not (calm[i] & ds[i][2].numpy()).any()
+
+
+def test_spike_component_and_blind_forecast():
+    ds = SyntheticDataset("A", "test", L, H, seed=0, window_stride=50)
+    for s in ds.series:
+        comp = s.spike_component
+        assert (np.abs(comp[~s.target_pulse]) < 1e-5).all()
+        assert (comp[s.target_pulse] >= 4 - 1e-4).all()
+    i = next(j for j in range(len(ds)) if ds[j][2].any())
+    _, y, m = ds[i]
+    blind = ds.spike_blind_forecast(i)
+    calm = ~m.numpy()
+    np.testing.assert_allclose(blind[calm, 0], y.numpy()[calm, 0], atol=1e-5)
+    assert (y.numpy()[~calm, 0] - blind[~calm, 0]).max() >= 4 - 1e-4
