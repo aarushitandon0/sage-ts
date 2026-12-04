@@ -10,9 +10,9 @@
     "patch_len": 16,
     "stride": 8,
     "d_model": 64,
-    "n_layers": 1,
-    "d_ff": 256,
-    "n_heads": 8,
+    "n_layers": 2,
+    "d_ff": 128,
+    "n_heads": 4,
     "dropout": 0.1
   },
   "sage_cfg": {
@@ -20,5 +20,5 @@
     "ent_weight": 0.01,
     "ent_warmup_epochs": 2
   },
-  "max_rows": 2000
+  "max_rows": null
 }
