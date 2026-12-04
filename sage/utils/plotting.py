@@ -24,6 +24,7 @@ MODEL_COLORS = {
     "sage_wavelet_only": "#eda100",
     "sage_learned": "#e87ba4",
     "sage_random": "#008300",
+    "dlinear": "#7a7a72",
 }
 SERIES_BLUE = "#2a78d6"
 ACCENT = "#e34948"

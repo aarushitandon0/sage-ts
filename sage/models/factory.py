@@ -5,6 +5,7 @@ from __future__ import annotations
 from torch import nn
 
 from sage.models.baselines import PatchForecaster
+from sage.models.dlinear import DLinear
 from sage.models.sage_ts import ROUTER_TYPES, SAGETS
 
 MODEL_ALIASES = {
@@ -14,6 +15,7 @@ MODEL_ALIASES = {
     "transformer_only": "transformer_only",
     "sage": "sage_ts",
     "sage_ts": "sage_ts",
+    "dlinear": "dlinear",
 }
 
 
@@ -37,7 +39,7 @@ def build_model(
     """Instantiate a forecaster.
 
     Args:
-        model: ``mamba``/``mamba_only``, ``transformer``/``transformer_only`` or ``sage``/``sage_ts``.
+        model: ``mamba``/``mamba_only``, ``transformer``/``transformer_only``, ``sage``/``sage_ts`` or ``dlinear``.
         L: Lookback.
         H: Horizon.
         model_cfg: The ``model`` config section (patch_len, stride, d_model, n_layers, d_ff, n_heads, dropout).
@@ -53,4 +55,6 @@ def build_model(
         if router not in ROUTER_TYPES:
             raise ValueError(f"sage_ts needs --router in {ROUTER_TYPES}, got {router!r}")
         return SAGETS(L, H, router_type=router, router_seed=seed, **model_cfg, **(sage_cfg or {}))
+    if name == "dlinear":
+        return DLinear(L, H)
     return PatchForecaster(name.split("_")[0], L, H, **model_cfg)

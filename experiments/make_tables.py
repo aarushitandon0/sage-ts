@@ -17,9 +17,9 @@ import numpy as np
 import pandas as pd
 
 MAIN_L = 96
-ORDER = ["mamba_only", "transformer_only", "sage_learned", "sage_wavelet_only", "sage_length_based", "sage_random"]
+ORDER = ["dlinear", "mamba_only", "transformer_only", "sage_learned", "sage_wavelet_only", "sage_length_based", "sage_random"]
 NAMES = {
-    "mamba_only": "Mamba-only", "transformer_only": "Transformer-only", "sage_learned": "SAGE-TS (learned)",
+    "dlinear": "DLinear", "mamba_only": "Mamba-only", "transformer_only": "Transformer-only", "sage_learned": "SAGE-TS (learned)",
     "sage_wavelet_only": "SAGE-TS (wavelet-only)", "sage_length_based": "SAGE-TS (length-based)",
     "sage_random": "SAGE-TS (random)",
 }
