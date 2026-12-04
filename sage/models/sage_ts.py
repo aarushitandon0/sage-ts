@@ -3,7 +3,12 @@
 Pipeline for x (B, L, C):
     RevIN norm -> fold channels (B' = B*C, L) -> wavelet burstiness b (B', N) from the
     normalised lookback only -> patch embed + positions -> n_layers x SAGELayer -> flatten
-    head -> unfold channels -> RevIN denorm -> (B, H, C).
+    head -> unfold channels -> [+ linear skip] -> RevIN denorm -> (B, H, C).
+
+Optional linear skip path (``linear_skip=True``): a DLinear forecaster (trend/remainder decomposition,
+one linear map each, shared across channels) applied to the RevIN-normalised lookback and added to the
+deep forecast before RevIN denorm. It gives the model an explicit linear component, which is strong on
+near-random-walk data (Exchange) where DLinear beats every deep model.
 
 SAGELayer (pre-LN):
     xn = LN(h); hm = Mamba(xn); ht = Attn(xn)
@@ -29,9 +34,17 @@ Router types:
                  plus a per-layer learned correction whose output layer is zero-initialised, so
                  training starts exactly at the wavelet rule (fix for the learned router collapsing
                  or inverting the calm->Mamba / bursty->Transformer mapping).
+    learned_balanced
+                 the same gate as ``learned``, but trained with a Switch-Transformer load-balancing
+                 loss (Fedus et al., JMLR 2022) instead of the entropy term, so that the router
+                 cannot collapse onto one expert.
 
-Training loss (``training_loss``): MSE + ent_weight * warmup * mean_layers(mean(H_bin(g))),
-warmup = min(1, epoch / ent_warmup_epochs) set through ``set_epoch`` (0-indexed epochs).
+Training loss (``training_loss``):
+    every router except learned_balanced:
+        MSE + ent_weight * warmup * mean_layers(mean(H_bin(g))),
+        warmup = min(1, epoch / ent_warmup_epochs) set through ``set_epoch`` (0-indexed epochs).
+    learned_balanced:
+        MSE + bal_weight * mean_layers(switch_balance_loss(g)), see :func:`switch_balance_loss`.
 """
 
 from __future__ import annotations
@@ -43,12 +56,15 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from sage.models.dlinear import DLinear
 from sage.models.experts import MambaExpert, TransformerExpert
 from sage.models.layers import FeedForward, FlattenHead, PatchEmbedding, fold_channels, unfold_channels
 from sage.models.revin import RevIN
 from sage.models.wavelet import WaveletBurstiness
 
-ROUTER_TYPES = ("learned", "wavelet_only", "length_based", "random", "wavelet_calibrated", "wavelet_prior")
+ROUTER_TYPES = ("learned", "wavelet_only", "length_based", "random", "wavelet_calibrated", "wavelet_prior",
+                "learned_balanced")
+MLP_ROUTERS = ("learned", "wavelet_prior", "learned_balanced")  # routers with a per-layer MLP
 CALIBRATED_ROUTERS = ("wavelet_calibrated", "wavelet_prior")
 WAVELET_ROUTERS = ("wavelet_only",) + CALIBRATED_ROUTERS
 
@@ -57,6 +73,24 @@ def binary_entropy(g: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
     """Elementwise binary entropy (nats) of probabilities ``g``."""
     g = g.clamp(eps, 1 - eps)
     return -(g * torch.log(g) + (1 - g) * torch.log(1 - g))
+
+
+def switch_balance_loss(g: torch.Tensor) -> torch.Tensor:
+    """Switch-Transformer load-balancing loss for two experts (Fedus et al., JMLR 2022, eq. 4).
+
+    ``2 * (f * P + (1 - f) * (1 - P))`` with f = fraction of patches routed to the Transformer
+    (g > 0.5, no gradient) and P = mean gate. It equals 1 when the routing is balanced and grows to 2
+    as the router collapses onto one expert; the gradient flows through P only.
+
+    Args:
+        g: Gates in [0, 1] of any shape.
+
+    Returns:
+        Scalar loss.
+    """
+    f = (g > 0.5).float().mean().detach()
+    p = g.mean()
+    return 2.0 * (f * p + (1.0 - f) * (1.0 - p))
 
 
 class SAGELayer(nn.Module):
@@ -68,7 +102,7 @@ class SAGELayer(nn.Module):
         d_ff: FFN hidden width.
         dropout: Dropout rate.
         use_exchange: Enable the cross-attention exchange between experts.
-        learned_router: Build this layer's router MLP (``router_type == "learned"``).
+        learned_router: Build this layer's router MLP (``router_type`` in :data:`MLP_ROUTERS`).
         router_hidden: Router MLP hidden width.
     """
 
@@ -132,6 +166,8 @@ class SAGETS(nn.Module):
         router_type: One of :data:`ROUTER_TYPES`.
         use_exchange: Cross-attention exchange between experts.
         ent_weight: Weight of the gate-entropy penalty.
+        bal_weight: Weight of the load-balancing loss (``learned_balanced`` only).
+        linear_skip: Add the DLinear skip path (see module docstring).
         ent_warmup_epochs: Epochs over which the penalty ramps from 0 to full weight.
         router_seed: Seed of the fixed eval-time mask for the ``random`` router.
         wavelet_levels: Haar levels for the burstiness score.
@@ -156,6 +192,8 @@ class SAGETS(nn.Module):
         router_seed: int = 0,
         wavelet_levels: int = 3,
         wavelet_floor: float = 1e-2,
+        bal_weight: float = 0.01,
+        linear_skip: bool = False,
     ) -> None:
         super().__init__()
         if router_type not in ROUTER_TYPES:
@@ -163,6 +201,7 @@ class SAGETS(nn.Module):
         self.L, self.H = L, H
         self.router_type, self.use_exchange = router_type, use_exchange
         self.ent_weight, self.ent_warmup_epochs = ent_weight, ent_warmup_epochs
+        self.bal_weight = bal_weight
         self.router_seed = router_seed
         self.epoch = 0
         self.revin = RevIN(num_features=1, affine=False)
@@ -170,7 +209,7 @@ class SAGETS(nn.Module):
         self.embed = PatchEmbedding(L, patch_len, stride, d_model)
         self.n_patches = self.embed.n_patches
         self.layers = nn.ModuleList(
-            SAGELayer(d_model, n_heads, d_ff, dropout, use_exchange, router_type in ("learned", "wavelet_prior"))
+            SAGELayer(d_model, n_heads, d_ff, dropout, use_exchange, router_type in MLP_ROUTERS)
             for _ in range(n_layers)
         )
         if router_type in WAVELET_ROUTERS:
@@ -181,6 +220,7 @@ class SAGETS(nn.Module):
                 nn.init.zeros_(layer.router[-1].weight)
                 nn.init.zeros_(layer.router[-1].bias)
         self.head = FlattenHead(self.n_patches, d_model, H, dropout)
+        self.linear = DLinear(L, H) if linear_skip else None  # no state-dict keys when off
         n_recent = math.ceil(self.n_patches / 3)
         length_gate = torch.zeros(self.n_patches)
         length_gate[self.n_patches - n_recent :] = 1.0
@@ -190,7 +230,7 @@ class SAGETS(nn.Module):
     def _gate(self, xn: torch.Tensor, logb: torch.Tensor, i: int) -> torch.Tensor:
         """Gate (B', N, 1) for layer ``i`` given its normed input ``xn`` and log1p(b) (B', N, 1)."""
         Bp, N, _ = xn.shape
-        if self.router_type == "learned":
+        if self.router_type in ("learned", "learned_balanced"):
             return torch.sigmoid(self.layers[i].router(torch.cat([logb, xn], dim=-1)))
         if self.router_type in ("wavelet_only", "wavelet_calibrated"):
             return torch.sigmoid(self.gate_a * (logb - self.gate_c))
@@ -247,7 +287,8 @@ class SAGETS(nn.Module):
             (B, H, C) forecast, or (forecast, aux) if ``return_aux``.
         """
         B, _, C = x.shape
-        z = fold_channels(self.revin(x, "norm"))  # (B', L), lookback only
+        xn = self.revin(x, "norm")  # (B, L, C), lookback only
+        z = fold_channels(xn)  # (B', L)
         b = self.burst(z)  # (B', N), no gradient
         logb = torch.log1p(b).unsqueeze(-1)
         h = self.embed(z)
@@ -255,7 +296,10 @@ class SAGETS(nn.Module):
         for i, layer in enumerate(self.layers):
             h, g = layer(h, lambda xn, i=i: self._gate(xn, logb, i))
             gates.append(g)
-        y = self.revin(unfold_channels(self.head(h), B, C), "denorm")
+        out = unfold_channels(self.head(h), B, C)
+        if self.linear is not None:
+            out = out + self.linear(xn)
+        y = self.revin(out, "denorm")
         if not return_aux:
             return y
         aux = {
@@ -278,7 +322,10 @@ class SAGETS(nn.Module):
         return min(1.0, self.epoch / self.ent_warmup_epochs)
 
     def loss_from(self, pred: torch.Tensor, y: torch.Tensor, gates: list[torch.Tensor]) -> torch.Tensor:
-        """MSE + ent_weight * warmup * mean binary entropy of the gates."""
+        """MSE + router regulariser: load balancing for ``learned_balanced``, gate entropy otherwise."""
+        if self.router_type == "learned_balanced":
+            bal = torch.stack([switch_balance_loss(g) for g in gates]).mean()
+            return F.mse_loss(pred, y) + self.bal_weight * bal
         ent = torch.stack([binary_entropy(g).mean() for g in gates]).mean()
         return F.mse_loss(pred, y) + self.ent_weight * self.warmup_factor() * ent
 

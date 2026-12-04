@@ -5,6 +5,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
+from sage.models.dlinear import DLinear
 from sage.models.experts import MambaExpert, TransformerExpert
 from sage.models.layers import FeedForward, FlattenHead, PatchEmbedding, fold_channels, unfold_channels
 from sage.models.revin import RevIN
@@ -42,6 +43,8 @@ class PatchForecaster(nn.Module):
         d_ff: FFN hidden width.
         dropout: Dropout rate.
         n_heads: Attention heads (transformer expert only).
+        linear_skip: Add a DLinear forecast of the RevIN-normalised lookback to the deep forecast
+            (the same skip path as ``SAGETS(linear_skip=True)``; used as its control).
     """
 
     def __init__(
@@ -56,6 +59,7 @@ class PatchForecaster(nn.Module):
         d_ff: int = 256,
         dropout: float = 0.1,
         n_heads: int = 8,
+        linear_skip: bool = False,
     ) -> None:
         super().__init__()
         if expert not in EXPERTS:
@@ -71,12 +75,16 @@ class PatchForecaster(nn.Module):
 
         self.layers = nn.ModuleList(ExpertLayer(make_expert(), d_model, d_ff, dropout) for _ in range(n_layers))
         self.head = FlattenHead(self.embed.n_patches, d_model, H, dropout)
+        self.linear = DLinear(L, H) if linear_skip else None  # no state-dict keys when off
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """(B, L, C) -> (B, H, C)."""
         B, _, C = x.shape
-        z = fold_channels(self.revin(x, "norm"))
-        h = self.embed(z)
+        xn = self.revin(x, "norm")
+        h = self.embed(fold_channels(xn))
         for layer in self.layers:
             h = layer(h)
-        return self.revin(unfold_channels(self.head(h), B, C), "denorm")
+        out = unfold_channels(self.head(h), B, C)
+        if self.linear is not None:
+            out = out + self.linear(xn)
+        return self.revin(out, "denorm")

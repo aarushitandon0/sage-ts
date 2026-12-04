@@ -13,12 +13,23 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from sage.models.factory import build_model, canonical_name
+from sage.models.factory import VARIANT_TAGS, build_model, canonical_name
 from sage.utils.config import DEFAULTS
 
 
+def split_tags(label: str) -> tuple[str, tuple[str, ...]]:
+    """Split trailing variant tags off a label: ``sage_wavelet_prior_lin_pm`` -> (``sage_wavelet_prior``, (``lin``, ``pm``))."""
+    tags: list[str] = []
+    for t in reversed(VARIANT_TAGS):  # tags appear in canonical order, so strip from the end
+        if label.endswith(f"_{t}"):
+            label, tags = label[: -len(t) - 1], [t] + tags
+    return label, tuple(tags)
+
+
 def split_label(label: str) -> tuple[str, str | None]:
-    """Inverse of ``run_label``: ``sage_learned`` -> (``sage_ts``, ``learned``), ``mamba_only`` -> (``mamba_only``, None)."""
+    """Inverse of ``run_label`` without tags: ``sage_learned`` -> (``sage_ts``, ``learned``),
+    ``mamba_only`` -> (``mamba_only``, None); variant tags (``_lin``, ``_pm``) are ignored (see :func:`split_tags`)."""
+    label = split_tags(label)[0]
     if label.startswith("sage_") and label != "sage_ts":
         return "sage_ts", label[len("sage_"):]
     return canonical_name(label), None
@@ -63,7 +74,7 @@ def load_run_model(path: str | Path, device: str | torch.device = "cpu") -> tupl
     meta, ckpt = read_meta(path)
     model = build_model(
         meta["model"], meta["L"], meta["H"], meta.get("model_cfg") or DEFAULTS["model"], router=meta.get("router"),
-        sage_cfg=meta.get("sage_cfg") or DEFAULTS["sage"], seed=meta.get("seed", 0),
+        sage_cfg=meta.get("sage_cfg") or DEFAULTS["sage"], seed=meta.get("seed", 0), tags=tuple(meta.get("tags") or ()),
     )
     model.load_state_dict(torch.load(ckpt, map_location=device, weights_only=False)["model"])
     return model.to(device).eval(), meta

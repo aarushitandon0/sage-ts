@@ -10,7 +10,7 @@ import yaml
 DEFAULTS: dict = {
     "data": {"L": 96, "H": 96, "batch_size": 32, "num_workers": 0, "max_rows": None},
     "model": {"patch_len": 16, "stride": 8, "d_model": 128, "n_layers": 2, "d_ff": 256, "n_heads": 8, "dropout": 0.1},
-    "sage": {"use_exchange": True, "ent_weight": 0.01, "ent_warmup_epochs": 2},
+    "sage": {"use_exchange": True, "ent_weight": 0.01, "ent_warmup_epochs": 2, "bal_weight": 0.01},
     "train": {
         "max_epochs": 10, "lr": 5.0e-4, "weight_decay": 1.0e-2, "grad_clip": 1.0,
         "patience": 3, "lr_patience": 1, "lr_factor": 0.5, "max_train_batches": None,
