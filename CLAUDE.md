@@ -24,6 +24,15 @@ Extended scope (requested by the user on 2026-12-05, "complete the project"):
 - Router fixes approved by the user on 2026-12-05: `wavelet_calibrated` and `wavelet_prior`
   (sage/models/sage_ts.py; configs/router_fix.yaml). Training happens on Colab only, never locally.
 - Session handoff: docs/HANDOFF.md (read it first).
+- Approved by the user on 2026-12-05 (second session), after the 3-seed results showed no SAGE-TS gain
+  and every deep model peaking on validation at epoch 0-1:
+  (a) a training-protocol sweep applied identically to ALL models (lr x dropout), the protocol chosen
+      by validation MSE averaged over all models, never by test;
+  (b) SAGE-TS design changes, each with an ablation: a DLinear-style linear skip path (with a
+      Transformer + linear control), a parameter-matched SAGE-TS size, and a load-balancing router
+      loss (router `learned_balanced`) in place of the entropy term.
+  The final SAGE-TS variant is chosen on dev-set validation only; ETTm1 is the untouched held-out
+  dataset. Results are reported as they come out, even if SAGE-TS does not win.
 
 Hard rules:
 1. Never fit scalers on val/test. Never let horizon values reach the burstiness

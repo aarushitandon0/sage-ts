@@ -14,7 +14,7 @@ Product framing (use cases, pitch, viva questions): `docs/product.md`.
 
 | Area | State | Where |
 |---|---|---|
-| Code, tests | complete; **161 tests pass** (`.venv\Scripts\python -m pytest -q`, about 3 min on CPU) | `sage/`, `experiments/`, `scripts/`, `tests/` |
+| Code, tests | complete; **194 tests pass** (`.venv\Scripts\python -m pytest -q`, about 3 min on CPU) | `sage/`, `experiments/`, `scripts/`, `tests/` |
 | Datasets | ETTh1/2, ETTm1/2, weather, exchange_rate, national_illness downloaded; electricity/traffic need `--include-large`; NAB in `data/raw/nab/` | `sage/data/ett.py`, `scripts/download_data.py --all` |
 | Synthetic spike experiment | **done**, 30 runs, 3 seeds | `docs/results.md` section 4 |
 | Small real-data grid, seeds 0 to 2 (`cpu_full` + `cpu_full_seeds12`, 63 runs) | **done on Colab T4** | `docs/results.md` section 1 |
@@ -25,7 +25,8 @@ Product framing (use cases, pitch, viva questions): `docs/product.md`.
 | Literature numbers | **verified** for ETTh1/ETTh2 (iTransformer paper, Table 10); Exchange not verified, not quoted | `docs/results.md` section 1 |
 | Figures in `docs/figs/` | regenerated from the 3-seed grid (ablation bar with all 9 models, burst plot, learned and calibrated heatmaps) | `docs/figs/` |
 | Demo app | assets from the seed-0 ETTh1 wavelet-only checkpoint (unchanged) | `app/` |
-| Full-size grids `midsem` (43 runs) + `midsem_routers` (24 runs) | **not run**: the next Colab step | `configs/midsem.yaml`, `configs/midsem_routers.yaml` |
+| **Upgrade experiment** (approved 2026-12-05): protocol sweep + upgraded SAGE-TS (linear skip, parameter-matched, load-balanced router) | **implemented and tested, NOT trained yet**: the next Colab step | `notebooks/colab_upgrade.ipynb`, `configs/protocol_*.yaml`, `configs/final_small.yaml`, `experiments/select_by_val.py` |
+| Full-size grids `midsem` (43 runs) + `midsem_routers` (24 runs) | not run; do this AFTER the upgrade experiment (with its protocol and, if it helps, its SAGE-TS variant) | `configs/midsem.yaml`, `configs/midsem_routers.yaml` |
 
 ## 3. Key findings (3 seeds, small model, honest)
 
@@ -43,6 +44,10 @@ Product framing (use cases, pitch, viva questions): `docs/product.md`.
    good there.
 6. The burstiness score is a good anomaly alarm (NAB: best event F1, about 30% fewer false alarms than a
    rolling z-score).
+
+7. **Why the models could not be separated:** with lr 5e-4 / dropout 0.1 the deep models peak on validation
+   within the first epochs (mean best epoch 0.0 to 1.7 on ETTh, up to 3.3 on Exchange) and then overfit, so
+   the grid mostly measured "best after one epoch". This motivated the upgrade experiment.
 
 ## 4. Things fixed in this session
 
@@ -70,38 +75,40 @@ Product framing (use cases, pitch, viva questions): `docs/product.md`.
 
 ## 6. Exact next steps
 
-### Step 1: full-size grid on Colab (user)
-1. `git push origin main` (this session's commits, which include `configs/midsem_routers.yaml` and the
-   notebook fix).
-2. Colab notebook: `Runtime -> Change runtime type -> T4 GPU`. Cell 4: `CONFIG = 'midsem'` (the default
-   now), `RESULTS_NAME = CONFIG`. `Run all`. Cell 4 prints the time estimate (an upper bound). If the
-   session disconnects, rerun all cells: finished runs are skipped and the interrupted one resumes.
-3. In a later session (never two sessions on the same folder at once): `CONFIG = 'midsem_routers'`, Run all.
-4. Download both Drive folders `MyDrive/sagets_results/midsem/` and `.../midsem_routers/` as zips (with
-   `ckpt/`) into the repo root.
+The user asked for SAGE-TS to beat every model. It was agreed (2026-12-05) that this cannot be
+guaranteed or forced (no test-set tuning, no extra budget for SAGE-TS only, no best-seed reporting). The
+approved route is the upgrade experiment below, reported honestly whatever it shows.
+
+### Step 1: upgrade experiment on Colab (user)
+1. `git push origin main` (Colab clones from GitHub).
+2. Open `notebooks/colab_upgrade.ipynb` in Colab (File -> Open notebook -> GitHub), `Runtime -> Change
+   runtime type -> T4 GPU`, `Runtime -> Run all`. Stage A (48 runs, small) then the automatic protocol
+   selection, then stage B (156 runs; cell 6 prints an upper-bound time estimate first). After a
+   disconnect: Run all again (finished runs are skipped, the interrupted one resumes).
+3. Download `MyDrive/sagets_results/upgrade/` as a zip (with checkpoints if possible) into the repo root.
 
 ### Step 2: local analysis (Claude)
 ```powershell
-Expand-Archive <midsem zip> -DestinationPath results\colab
-Expand-Archive <midsem_routers zip> -DestinationPath results\colab
-.venv\Scripts\python scripts/merge_grids.py --out results/colab/midsem_all results/colab/midsem results/colab/midsem_routers
-.venv\Scripts\python experiments/make_tables.py --csv results/colab/midsem_all/results.csv
-.venv\Scripts\python experiments/burst_analysis.py --results-dir results/colab/midsem_all --device cpu
-$C = "results/colab/midsem_all/ckpt"
-.venv\Scripts\python experiments/make_figures.py --sage-ckpt $C/ETTh1_sage_learned_L96_H96_s0 `
-  --sage-ckpt-ettm1 $C/ETTm1_sage_learned_L96_H96_s0 --mamba-ckpt $C/ETTh1_mamba_only_L96_H96_s0 `
-  --transformer-ckpt $C/ETTh1_transformer_only_L96_H96_s0 --results-csv results/colab/midsem_all/results.csv `
-  --out-dir results/colab/midsem_all/figs --device cpu
+Expand-Archive <upgrade zip> -DestinationPath results\colab
+Get-Content results/colab/upgrade/protocol/selected_protocol.json
+.venv\Scripts\python experiments/select_by_val.py variant --csv results/colab/upgrade/final_small/results.csv `
+  --dev ETTh1,ETTh2,exchange_rate --out results/colab/upgrade/final_small/selected_variant.json `
+  --summary results/colab/upgrade/final_small/final_summary.md
+.venv\Scripts\python experiments/make_tables.py --csv results/colab/upgrade/final_small/results.csv
+.venv\Scripts\python experiments/burst_analysis.py --results-dir results/colab/upgrade/final_small --device cpu
 ```
-Then add a "full-size grid" section to `docs/results.md` (ETTh1/ETTm1, H 96 and 192, mean ± std over
-2 seeds, paired gaps against Transformer-only, router diagnostics), and update README status,
-`docs/product.md` section 6 and this file.
+Then write a new section in `docs/results.md` from `final_summary.md`: the selected protocol and its
+validation scores, the selected SAGE-TS variant, the dev and held-out (ETTm1) comparison with paired Δ,
+and the ablations (`transformer_only_lin` vs SAGE-TS + linear: is the gain only the linear path?
+`_pm` vs full size: is it only size? `random` control: is it routing?). Report losses as losses.
 
-### Step 3 (optional)
-- Re-export the demo assets with the `wavelet_calibrated` router (it routes about 50/50, which shows the
-  mechanism better than wavelet-only's 83% Transformer):
-  `scripts/export_demo_assets.py --sage-ckpt results/colab/cpu_full_all/ckpt/ETTh1_sage_wavelet_calibrated_L96_H96_s0`,
-  then retake the screenshots in `ss/`. Not done yet, because it changes what the demo shows.
+### Step 3: full-size grid
+Only after step 2. Run `midsem` (and `midsem_routers`) with the selected protocol: pass
+`--protocol <selected_protocol.json>` (add it to the notebook cell 5 command), and, if the upgraded
+SAGE-TS helped on ETTm1, add its tagged variant to `configs/midsem_routers.yaml` (`models: [sage_ts+lin]`).
+
+### Step 4 (optional)
+- Re-export the demo assets with the best SAGE-TS checkpoint and retake the screenshots in `ss/`.
 - A genuinely bursty forecasting benchmark (results.md section 6, item 5). This is new scope, so ask first.
 
 ## 7. Local-only data (git-ignored)

@@ -109,7 +109,7 @@ The app needs the files in `app/assets/`. They are created by:
 ### 3. Reproduce the CPU checks
 
 ```powershell
-.venv\Scripts\python -m pytest -q                                                   # 161 tests (about 3 to 6 min on a 12-core CPU)
+.venv\Scripts\python -m pytest -q                                                   # 194 tests (about 3 to 6 min on a 12-core CPU)
 .venv\Scripts\python experiments/train.py --config configs/tiny.yaml --dataset ETTh1 --model mamba   # tiny end-to-end run
 .venv\Scripts\python experiments/run_grid.py --config configs/tiny_grid.yaml --results-dir results/tiny_grid --device cpu
 .venv\Scripts\python experiments/make_tables.py --csv results/tiny_grid/results.csv
@@ -151,6 +151,14 @@ python experiments/run_grid.py --config configs/midsem.yaml --dry-run --device c
 python experiments/run_grid.py --config configs/midsem.yaml --device cuda --resume     # the real run
 python experiments/make_tables.py --csv results/results.csv
 ```
+
+**Upgrade experiment (approved 2026-12-05).** Open
+[`notebooks/colab_upgrade.ipynb`](notebooks/colab_upgrade.ipynb) in Colab and Run all. Stage A sweeps four
+training protocols (`configs/protocol_*.yaml`, lr x dropout, identical for every model) and picks one by
+validation MSE averaged over all models (`experiments/select_by_val.py protocol`). Stage B runs
+`configs/final_small.yaml` (156 runs) under that protocol (`run_grid.py --protocol`). The final SAGE-TS
+variant is picked on dev-set validation MSE (`select_by_val.py variant`), and `final_summary.md` reports its
+test error against every model, including on the held-out ETTm1.
 
 ### 5. Figures from trained checkpoints
 
@@ -309,6 +317,7 @@ by the project rules. `mamba-ssm` is deliberately not used.
 | `random` | `g ~ Bernoulli(0.5)` per (series, patch); fresh draws in training, a fixed seeded draw in eval | none |
 | `wavelet_calibrated` | as `wavelet_only`, but `c` is initialised to the median `log(1 + b_i)` of the **train** split (about 1.6 to 1.8 on ETTh1/ETTh2/Exchange instead of 1.39), so routing starts near 50/50 | 2 scalars |
 | `wavelet_prior` | `sigmoid( a * ( log(1 + b_i) - c ) + MLP_l([ log(1 + b_i), xn_i ]) )` with calibrated `c` and the MLP's output layer zero-initialised: starts exactly at the calibrated wavelet rule and learns a per-layer correction | 2 scalars + per-layer MLP |
+| `learned_balanced` | the `learned` gate, trained with a Switch-Transformer load-balancing loss instead of the entropy term (see 1.7) | per layer |
 
 The two last routers were added after the first real-data grid showed that the free `learned` router
 collapses onto Mamba or inverts the mapping, and that `wavelet_only` (centre tuned on synthetic data)
@@ -335,6 +344,26 @@ H_bin(g) = -( g log g + (1 - g) log(1 - g) )          nats, g clamped to [1e-6, 
 warmup(e) = min(1, e / E_w)                             e = 0-indexed epoch
 lambda = 0.01, E_w = 2
 ```
+
+For the `learned_balanced` router the entropy term is replaced by the two-expert form of the
+Switch-Transformer load-balancing loss (Fedus et al., JMLR 2022):
+
+```
+loss = MSE(y_hat, y) + lambda_bal * mean_layers( 2 * ( f * P + (1 - f) * (1 - P) ) )
+f = fraction of patches with g > 0.5 (no gradient),  P = mean(g),  lambda_bal = 0.01 (sage.bal_weight)
+```
+
+It equals 1 for balanced routing and grows to 2 when the router collapses onto one expert.
+
+**Linear skip path (`+lin` variants).** With `linear_skip=True` (tag `lin`), a DLinear forecaster (section
+1.10) is applied to the RevIN-normalised lookback and added to the deep forecast before RevIN
+de-normalisation: `y_hat = denorm( head(h) + DLinear(xn) )`. The same option exists for the single-expert
+baselines, so `transformer_only_lin` is the control for "is the gain only the linear path?".
+
+**Parameter matching (`+pm` variants).** Tag `pm` shrinks SAGE-TS's d_model (in steps of n_heads, d_ff in
+proportion) to the largest size whose parameter count does not exceed the larger single expert built from
+the same config (`param_matched_cfg` in `sage/models/factory.py`). At d_model 64 this gives d_model 48
+(167k parameters against Mamba-only's 168k).
 
 The entropy term pushes gates towards decisive 0/1 routing, ramped in over the first epochs. Baselines use
 plain MSE. Validation and test metrics are always plain MSE and MAE.
@@ -620,7 +649,7 @@ Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `
 | `sage/models/wavelet.py` | causal Haar details, per-step and per-patch burstiness |
 | `sage/models/experts.py` | `MambaExpert`, `TransformerExpert` |
 | `sage/models/baselines.py` | `PatchForecaster` (mamba_only, transformer_only) |
-| `sage/models/sage_ts.py` | `SAGETS` with the six routers, router calibration and the entropy loss |
+| `sage/models/sage_ts.py` | `SAGETS` with the seven routers, router calibration, linear skip path, entropy and load-balancing losses |
 | `sage/models/factory.py` | one code path to build any model from a name and config |
 | `sage/utils/trainer.py` | shared Trainer (schedule, early stopping, best/last checkpoints, resume) |
 | `sage/utils/checkpoint.py` | rebuild a model from a run folder (`meta.json` or `metrics.json`) |
@@ -630,10 +659,13 @@ Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `
 | `experiments/run_grid.py` | resumable grid |
 | `experiments/make_tables.py`, `make_figures.py` | tables and figures |
 | `scripts/merge_grids.py` | combine several grid result folders (results.csv + checkpoints) into one, with safety checks |
+| `experiments/select_by_val.py` | validation-only selection of the training protocol and of the final SAGE-TS variant; final summary |
+| `sage/utils/labels.py` | table labels with variant tags (`_lin`, `_pm`): names, order, colours |
+| `notebooks/colab_upgrade.ipynb` | Colab notebook for the upgrade experiment (stage A + stage B) |
 | `experiments/synthetic_experiment.py` | synthetic spike experiment |
 | `app/` | Streamlit demo |
 | `scripts/` | data download, Kaggle runner, asset export, demo figures, window counts |
-| `tests/` | 161 tests |
+| `tests/` | 194 tests |
 | `docs/demo_script.md` | 6-step presentation script |
 | `ss/` | app screenshots used in this README |
 
@@ -644,7 +676,7 @@ Outputs (git-ignored): `results/results.csv`, `results/ckpt/<run_id>/{best.pt,la
 
 ## 10. Tests
 
-`pytest` runs 161 tests covering the wavelet filters and causality, RevIN, patching, data borders and
+`pytest` runs 194 tests covering the wavelet filters and causality, RevIN, patching, data borders and
 scaler, synthetic generators, metrics, baselines, SAGE-TS routers and gradients, the trainer and resume,
 the grid (expansion to 43 runs, filter, csv append and skip, real `run_one` plus resume), the table
 renderer (bold placement, mean +/- std), the analysis helpers, all five figures at 300 dpi, the demo core

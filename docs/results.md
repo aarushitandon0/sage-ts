@@ -253,3 +253,33 @@ Status of the planned experiments:
 | 4 | Full-size `configs/midsem.yaml` (d_model 128, ETTh1/ETTm1, H = 96 and 192, 2 seeds, 43 runs) | to run on Colab |
 | 4b | Full-size companion `configs/midsem_routers.yaml` (`random` control + both router fixes, 24 runs) | to run on Colab; combine with 4 using `scripts/merge_grids.py` |
 | 5 | Forecast on a genuinely bursty dataset (for example NAB series or electricity) | not started; the ETT test periods are mostly calm, so the hypothesis gets little chance to show |
+| 6 | **Upgrade experiment** (approved 2026-12-05): protocol sweep for all models, then SAGE-TS with a linear skip path, a parameter-matched size and a load-balanced learned router (`notebooks/colab_upgrade.ipynb`) | to run on Colab; see below |
+
+### 6.1 Why the small grid could not separate the models, and the upgrade experiment
+
+In the 81 runs above, **the deep models reach their best validation MSE almost immediately** and then
+overfit. On ETTh1 and ETTh2 the mean best epoch (0-indexed, over seeds) is 0.0 to 1.7 for Mamba-only,
+Transformer-only and every SAGE-TS router, and on Exchange 0.0 to 3.3. The wavelet routers' checkpoints
+come from the very first epoch in most seeds. Only DLinear keeps improving for longer (mean best epoch
+2.0 to 5.0). With lr 5e-4 and dropout 0.1, the comparison therefore mostly measures
+which model is best after about one epoch, which favours the smallest models and hides any effect of
+routing. Raw files: `results/colab/cpu_full_all/ckpt/*/history.json`.
+
+The upgrade experiment (approved by the user) addresses this without tuning on test data:
+
+1. **Stage A, protocol sweep:** lr in {5e-4, 1e-4} x dropout in {0.1, 0.3}, at most 30 epochs with patience
+   5, applied identically to DLinear, Mamba-only, Transformer-only and SAGE-TS on the dev datasets
+   (ETTh1, ETTh2, Exchange; seed 0). The protocol with the lowest validation MSE, relative to the best
+   protocol and averaged over all models, is selected automatically. SAGE-TS counts for one model out
+   of four.
+2. **Stage B, final grid** (`configs/final_small.yaml`, 156 runs, 3 seeds) under that protocol:
+   DLinear, Mamba-only, Transformer-only, Transformer + linear (control), SAGE-TS + linear with four
+   routers (calibrated wavelet, wavelet prior, load-balanced learned, random control), the same four at
+   single-expert size (`pm`), and SAGE-TS without the linear path (ablation). Datasets: the three dev
+   datasets plus **ETTm1 as held-out**, which no choice ever looks at.
+3. The final SAGE-TS variant is chosen by dev-set **validation** MSE (`experiments/select_by_val.py`), and
+   `final_summary.md` reports its test MSE against every model with seed-paired differences, held-out
+   dataset included, whatever the outcome.
+
+Caveat to state in any write-up: the three design changes were motivated by looking at the earlier
+test results on the dev datasets. ETTm1 was never looked at, so it is the clean check.
