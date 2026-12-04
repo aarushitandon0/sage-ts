@@ -1,16 +1,29 @@
-"""ETTh1 / ETTm1 multivariate forecasting datasets with the standard Informer split.
+"""Long-term forecasting benchmarks (ETT family, Weather, Exchange, Electricity, Traffic, ILI).
 
-Borders (ETTh1; ETTm1 multiplies every border by 4):
-    train [0, 12*30*24), val [12*30*24 - L, 16*30*24), test [16*30*24 - L, 20*30*24)
+Every dataset is a CSV with a ``date`` column followed by numeric channels, read from
+``data/raw/<name>.csv`` (``python scripts/download_data.py --all`` fetches them).
+
+Split borders follow the standard protocol of the long-term forecasting literature
+(Informer / Autoformer / PatchTST / DLinear), so numbers are comparable with published tables:
+
+* ETTh1, ETTh2 (hourly) and ETTm1, ETTm2 (15 min), one "month" = 30*24 rows (x4 for ETTm):
+  train [0, 12 m), val [12 m - L, 16 m), test [16 m - L, 20 m).
+* All other datasets (Autoformer "custom" split), with ``n`` rows:
+  train [0, 0.7 n), val [0.7 n - L, n - 0.2 n), test [n - 0.2 n - L, n).
+
 Val/test start L rows early so their first target window has a full lookback.
 A StandardScaler is fit on the train rows only and applied to all splits.
 
 ``max_rows`` is for smoke tests only (configs/tiny.yaml): it keeps the first
-``max_rows`` rows and places the borders in the same 12:4:4 ratio inside them.
+``max_rows`` rows and places the borders in a 12:4:4 ratio inside them.
+
+The module keeps its historical name (it started as an ETT-only loader); ``ETTDataset`` is an
+alias of :class:`ForecastDataset`.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -21,52 +34,113 @@ from torch.utils.data import DataLoader, Dataset
 
 DATA_ROOT = Path(__file__).resolve().parents[2] / "data" / "raw"
 SPLITS = ("train", "val", "test")
-_BASE_BORDERS = {"ETTh1": 30 * 24, "ETTm1": 4 * 30 * 24}  # rows per "month"
+
+
+@dataclass(frozen=True)
+class DatasetSpec:
+    """Static description of one benchmark.
+
+    Attributes:
+        name: File stem in ``data/raw``.
+        n_rows: Number of data rows in the standard release (used for the 7:1:2 borders).
+        n_channels: Number of numeric channels (all columns except ``date``).
+        freq: Sampling interval, informational.
+        domain: Short description, informational.
+        month: Rows per "month" for the ETT split, or None for the 7:1:2 split.
+    """
+
+    name: str
+    n_rows: int
+    n_channels: int
+    freq: str
+    domain: str
+    month: int | None = None
+
+
+DATASETS: dict[str, DatasetSpec] = {
+    s.name: s
+    for s in (
+        DatasetSpec("ETTh1", 17420, 7, "1h", "electricity transformer load + oil temperature", 30 * 24),
+        DatasetSpec("ETTh2", 17420, 7, "1h", "electricity transformer load + oil temperature", 30 * 24),
+        DatasetSpec("ETTm1", 69680, 7, "15min", "electricity transformer load + oil temperature", 4 * 30 * 24),
+        DatasetSpec("ETTm2", 69680, 7, "15min", "electricity transformer load + oil temperature", 4 * 30 * 24),
+        DatasetSpec("weather", 52696, 21, "10min", "weather station (Jena), 21 meteorological indicators"),
+        DatasetSpec("exchange_rate", 7588, 8, "1d", "daily exchange rates of 8 currencies vs USD"),
+        DatasetSpec("electricity", 26304, 321, "1h", "electricity consumption of 321 clients"),
+        DatasetSpec("traffic", 17544, 862, "1h", "road occupancy of 862 San Francisco freeway sensors"),
+        DatasetSpec("national_illness", 966, 7, "1w", "US influenza-like-illness weekly reports"),
+    )
+}
+
+
+def dataset_names() -> list[str]:
+    """Names of every supported forecasting dataset."""
+    return list(DATASETS)
+
+
+def get_spec(name: str) -> DatasetSpec:
+    """Look up a dataset, with a helpful error for unknown names."""
+    if name not in DATASETS:
+        raise ValueError(f"unknown dataset {name!r}; expected one of {list(DATASETS)}")
+    return DATASETS[name]
 
 
 def split_borders(name: str, L: int, max_rows: int | None = None) -> dict[str, tuple[int, int]]:
     """Row ranges [start, end) for each split.
 
     Args:
-        name: ``"ETTh1"`` or ``"ETTm1"``.
+        name: A key of :data:`DATASETS`.
         L: Lookback length (val/test start ``L`` rows before their nominal border).
         max_rows: If given, use the first ``max_rows`` rows split 12:4:4 (smoke tests only).
 
     Returns:
         Mapping split -> (start, end).
     """
-    if name not in _BASE_BORDERS:
-        raise ValueError(f"unknown ETT dataset {name!r}; expected one of {list(_BASE_BORDERS)}")
-    if max_rows is None:
-        month = _BASE_BORDERS[name]
-        b1, b2, b3 = 12 * month, 16 * month, 20 * month
-    else:
+    spec = get_spec(name)
+    if max_rows is not None:
         b1, b2, b3 = max_rows * 12 // 20, max_rows * 16 // 20, max_rows
+    elif spec.month is not None:
+        b1, b2, b3 = 12 * spec.month, 16 * spec.month, 20 * spec.month
+    else:
+        n = spec.n_rows
+        n_train, n_test = int(n * 0.7), int(n * 0.2)
+        b1, b2, b3 = n_train, n - n_test, n
     if b1 - L < 0:
         raise ValueError(f"lookback L={L} too long for train border {b1}")
     return {"train": (0, b1), "val": (b1 - L, b2), "test": (b2 - L, b3)}
 
 
+def read_values(name: str, root: str | Path | None = None) -> np.ndarray:
+    """Read the raw numeric channels of a dataset (``date`` column dropped), float64 (T, C)."""
+    spec = get_spec(name)
+    path = Path(root or DATA_ROOT) / f"{name}.csv"
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found; run `python scripts/download_data.py --datasets {name}`")
+    df = pd.read_csv(path)
+    values = df.drop(columns=["date"], errors="ignore").to_numpy(dtype=np.float64)
+    if values.shape[1] != spec.n_channels:
+        raise ValueError(f"{path}: expected {spec.n_channels} channels, found {values.shape[1]}")
+    return values
+
+
 def load_scaled(
     name: str, L: int, root: str | Path | None = None, max_rows: int | None = None
 ) -> tuple[np.ndarray, dict[str, tuple[int, int]], StandardScaler]:
-    """Load an ETT csv, fit a scaler on the train rows, and scale every row.
+    """Load a dataset csv, fit a scaler on the train rows, and scale every row.
 
     Args:
-        name: ``"ETTh1"`` or ``"ETTm1"``.
+        name: A key of :data:`DATASETS`.
         L: Lookback length (needed for the split borders).
         root: Directory containing ``{name}.csv``; defaults to ``data/raw``.
         max_rows: Optional row cap for smoke tests.
 
     Returns:
-        (scaled data of shape (T, 7) float32, split borders, fitted scaler).
+        (scaled data of shape (T, C) float32, split borders, fitted scaler).
     """
-    path = Path(root or DATA_ROOT) / f"{name}.csv"
-    if not path.exists():
-        raise FileNotFoundError(f"{path} not found; run `python scripts/download_data.py`")
-    df = pd.read_csv(path)
-    values = df.drop(columns=["date"]).to_numpy(dtype=np.float64)
+    values = read_values(name, root)
     borders = split_borders(name, L, max_rows)
+    if len(values) < borders["test"][1]:
+        raise ValueError(f"{name}: {len(values)} rows, but the split needs {borders['test'][1]}")
     values = values[: borders["test"][1]]
     scaler = StandardScaler()
     tr_start, tr_end = borders["train"]
@@ -74,11 +148,11 @@ def load_scaled(
     return scaler.transform(values).astype(np.float32), borders, scaler
 
 
-class ETTDataset(Dataset):
-    """Sliding-window ETT dataset returning (x, y) = ((L, C), (H, C)) float32 tensors.
+class ForecastDataset(Dataset):
+    """Sliding-window dataset returning (x, y) = ((L, C), (H, C)) float32 tensors.
 
     Args:
-        name: ``"ETTh1"`` or ``"ETTm1"``.
+        name: A key of :data:`DATASETS`.
         split: ``"train"``, ``"val"`` or ``"test"``.
         L: Lookback length.
         H: Forecast horizon.
@@ -116,6 +190,9 @@ class ETTDataset(Dataset):
         return torch.from_numpy(x.copy()), torch.from_numpy(y.copy())
 
 
+ETTDataset = ForecastDataset  # backwards-compatible name
+
+
 def get_loaders(
     name: str,
     L: int,
@@ -128,7 +205,7 @@ def get_loaders(
     """Build train/val/test DataLoaders (only train is shuffled).
 
     Args:
-        name: ``"ETTh1"`` or ``"ETTm1"``.
+        name: A key of :data:`DATASETS`.
         L: Lookback length.
         H: Forecast horizon.
         batch_size: Batch size for all loaders.
@@ -141,7 +218,7 @@ def get_loaders(
     """
     loaders = []
     for split in SPLITS:
-        ds = ETTDataset(name, split, L, H, root=root, max_rows=max_rows)
+        ds = ForecastDataset(name, split, L, H, root=root, max_rows=max_rows)
         loaders.append(
             DataLoader(ds, batch_size=batch_size, shuffle=split == "train", num_workers=num_workers)
         )

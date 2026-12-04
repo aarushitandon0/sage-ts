@@ -1,4 +1,4 @@
-"""Train and evaluate any forecaster (baselines or SAGE-TS variants) on ETTh1/ETTm1.
+"""Train and evaluate any forecaster (baselines or SAGE-TS variants) on any supported dataset.
 
 Usage:
     python experiments/train.py --config configs/tiny.yaml --dataset ETTh1 --model mamba
@@ -12,7 +12,7 @@ import json
 import time
 from pathlib import Path
 
-from sage.data.ett import get_loaders
+from sage.data.ett import dataset_names, get_loaders
 from sage.models.factory import build_model, canonical_name, run_label
 from sage.models.sage_ts import ROUTER_TYPES
 from sage.models.layers import count_parameters
@@ -25,8 +25,8 @@ def parse_args() -> argparse.Namespace:
     """CLI arguments; --L/--H override the config."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", default="configs/default.yaml")
-    p.add_argument("--dataset", choices=["ETTh1", "ETTm1"], default="ETTh1")
-    p.add_argument("--model", default="mamba", help="mamba | transformer | sage_ts (aliases mamba_only, ...)")
+    p.add_argument("--dataset", choices=dataset_names(), default="ETTh1")
+    p.add_argument("--model", default="mamba", help="mamba | transformer | sage_ts | dlinear (aliases mamba_only, ...)")
     p.add_argument("--router", choices=ROUTER_TYPES, default=None, help="router type for sage_ts")
     p.add_argument("--L", type=int, default=None)
     p.add_argument("--H", type=int, default=None)
