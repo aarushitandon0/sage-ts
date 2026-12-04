@@ -1,0 +1,24 @@
+# Extended benchmark (GPU): the mid-sem model size on more long-term forecasting datasets,
+# plus the DLinear sanity baseline. Run on Kaggle/Colab:
+#   python experiments/run_grid.py --config configs/extended.yaml --device cuda --resume
+#   (or CONFIG=configs/extended.yaml bash scripts/colab_run.sh)
+# Count: 5 datasets x 2 horizons x 2 seeds x 6 variants = 120 runs.
+data:
+  batch_size: 32
+model:
+  d_model: 128
+  n_layers: 2
+  d_ff: 256
+  n_heads: 8
+  dropout: 0.1
+train:
+  max_epochs: 20
+  patience: 3
+grid:
+  datasets: [ETTh2, ETTm2, weather, exchange_rate, ETTh1]
+  models: [dlinear, mamba_only, transformer_only, sage_ts]
+  routers: [learned, wavelet_only, random]
+  L: [96]
+  H: [96, 192]
+  seeds: [0, 1]
+  extra: []
