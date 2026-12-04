@@ -38,7 +38,8 @@ from sage.utils.plotting import INK_2, MODEL_COLORS, apply_style, plt, save
 from sage.utils.seed import resolve_device
 
 LABEL_ORDER = ["dlinear", "mamba_only", "transformer_only", "sage_learned", "sage_wavelet_only",
-               "sage_length_based", "sage_random"]
+               "sage_length_based", "sage_random", "sage_wavelet_calibrated",
+               "sage_wavelet_prior"]
 
 
 def window_burstiness(x: torch.Tensor, eps: float = 1e-5) -> torch.Tensor:

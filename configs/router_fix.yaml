@@ -1,0 +1,25 @@
+# The two router fixes (wavelet_calibrated, wavelet_prior), same model size and protocol as
+# configs/cpu_full.yaml, seeds 0-2. Write into the SAME results dir as cpu_full so one table holds
+# every model with mean +/- std over 3 seeds. On Colab (notebook cell 4), AFTER the cpu_full_seeds12 run
+# has finished (two sessions must not append to one results.csv at the same time):
+#   CONFIG = "router_fix"; RESULTS_NAME = "cpu_full"
+# 3 datasets x 2 routers x 3 seeds = 18 runs.
+data:
+  batch_size: 64
+model:
+  d_model: 64
+  n_layers: 2
+  d_ff: 128
+  n_heads: 4
+  dropout: 0.1
+train:
+  max_epochs: 10
+  patience: 3
+grid:
+  datasets: [ETTh1, ETTh2, exchange_rate]
+  models: [sage_ts]
+  routers: [wavelet_calibrated, wavelet_prior]
+  L: [96]
+  H: [96]
+  seeds: [0, 1, 2]
+  extra: []
