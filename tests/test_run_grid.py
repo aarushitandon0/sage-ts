@@ -37,6 +37,18 @@ def test_midsem_hyperparameters():
     assert (cfg["train"]["max_epochs"], cfg["train"]["patience"]) == (20, 3)
 
 
+def test_midsem_routers_companion_grid():
+    # random control + the two router fixes at the midsem size; merged with midsem via scripts/merge_grids.py
+    base, comp = load_config("configs/midsem.yaml"), load_config("configs/midsem_routers.yaml")
+    for k in ("data", "model", "train"):
+        assert comp[k] == base[k]
+    specs = rg.build_specs(comp)
+    assert len(specs) == 24 == len({s.run_id for s in specs})  # 2 datasets x 2 H x 2 seeds x 3 routers
+    assert {s.router for s in specs} == {"random", "wavelet_calibrated", "wavelet_prior"}
+    assert {s.model for s in specs} == {"sage_ts"}
+    assert not {s.run_id for s in specs} & {s.run_id for s in rg.build_specs(base)}
+
+
 def test_filter_terms_are_anded():
     specs = rg.build_specs(load_config("configs/midsem.yaml"))
     sel = rg.filter_specs(specs, "ETTh1,sage_learned,H96")
