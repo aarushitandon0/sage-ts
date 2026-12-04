@@ -35,9 +35,10 @@ from sage.utils.seed import resolve_device
 
 DPI = 300
 NAMES = {
-    "mamba_only": "Mamba-only", "transformer_only": "Transformer-only", "sage_learned": "SAGE-TS (learned)",
-    "sage_wavelet_only": "SAGE-TS (wavelet-only)", "sage_length_based": "SAGE-TS (length-based)",
-    "sage_random": "SAGE-TS (random)",
+    "dlinear": "DLinear", "mamba_only": "Mamba-only", "transformer_only": "Transformer-only",
+    "sage_learned": "SAGE-TS (learned)", "sage_wavelet_only": "SAGE-TS (wavelet-only)",
+    "sage_length_based": "SAGE-TS (length-based)", "sage_random": "SAGE-TS (random)",
+    "sage_wavelet_calibrated": "SAGE-TS (wavelet, calibrated)", "sage_wavelet_prior": "SAGE-TS (wavelet prior)",
 }
 ORDER = list(NAMES)
 

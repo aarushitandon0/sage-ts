@@ -40,6 +40,10 @@ from sage.utils.seed import resolve_device
 LABEL_ORDER = ["dlinear", "mamba_only", "transformer_only", "sage_learned", "sage_wavelet_only",
                "sage_length_based", "sage_random", "sage_wavelet_calibrated",
                "sage_wavelet_prior"]
+SHORT = {"dlinear": "DLinear", "mamba_only": "Mamba", "transformer_only": "Transformer",
+         "sage_learned": "SAGE learned", "sage_wavelet_only": "SAGE wavelet", "sage_length_based": "SAGE length",
+         "sage_random": "SAGE random", "sage_wavelet_calibrated": "SAGE calibrated",
+         "sage_wavelet_prior": "SAGE prior"}
 
 
 def window_burstiness(x: torch.Tensor, eps: float = 1e-5) -> torch.Tensor:
@@ -186,8 +190,7 @@ def plot(ev: pd.DataFrame, out: Path) -> Path:
                label="calm windows")
         ax.bar(x + 0.2, g["mse_bursty"], 0.38, color=[MODEL_COLORS.get(l, INK_2) for l in g["label"]],
                label="bursty windows", edgecolor=INK_2, lw=0.6)
-        ax.set_xticks(x, [l.replace("sage_", "SAGE\n").replace("_only", "").replace("_based", "") for l in g["label"]],
-                      fontsize=7)
+        ax.set_xticks(x, [SHORT.get(l, l) for l in g["label"]], fontsize=7, rotation=45, ha="right")
         ax.set_title(f"{d}, H = {H}")
     axes[0][0].set_ylabel("test MSE (normalised); light = calm, dark = bursty")
     fig.suptitle("Error on calm vs bursty test windows (split by input burstiness)")

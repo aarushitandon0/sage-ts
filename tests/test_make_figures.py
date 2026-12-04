@@ -24,6 +24,14 @@ def test_pick_windows_respects_gap_and_order():
     assert mf.pick_windows(scores, 2, min_gap=1) == [1, 2]
 
 
+def test_names_cover_every_model_label():
+    # every label that has a colour (all models and routers in the grids) must have a display name,
+    # otherwise forecast_examples crashes and ablation_bar silently drops the model
+    from sage.utils.plotting import MODEL_COLORS
+    assert set(MODEL_COLORS) <= set(mf.NAMES)
+    assert set(MODEL_COLORS) <= set(mf.ORDER)
+
+
 def test_window_scores_length():
     s = mf.window_scores(np.random.randn(300), 96, 96)
     assert s.shape == (300 - 192 + 1,) and (s > 0).all()
