@@ -18,18 +18,20 @@ See `CLAUDE.md` for the scope and the hard rules the code follows.
 - **What this is for (product view):** see [`docs/product.md`](docs/product.md): use cases, the
   "why Mamba + Transformer" explanation, a product concept and a 60-second pitch.
 - **All results in one place:** [`docs/results.md`](docs/results.md): full-data grid on ETTh1/ETTh2/Exchange
-  (7 models, trained on a Colab T4), burst-stratified evaluation, router diagnostics, the synthetic
-  spike experiment (3 seeds) and the NAB anomaly benchmark.
-- **Headline:** SAGE-TS is competitive but not reliably better than the Transformer-only baseline
-  (single seed, small model). The learned router collapses or inverts the intended routing, while the
-  wavelet router routes by burstiness as designed. The burstiness score is a good label-free anomaly
-  alarm (NAB: best F1, about 30% fewer false alarms than a rolling z-score).
+  (9 models and routers, 3 seeds, 81 runs trained on a Colab T4), burst-stratified evaluation, router
+  diagnostics, the synthetic spike experiment (3 seeds) and the NAB anomaly benchmark.
+- **Headline:** SAGE-TS is competitive but not better than the Transformer-only baseline by more than
+  seed noise, with any router (3 seeds, small model). The free learned router collapses or inverts the
+  intended routing. The two router fixes (`wavelet_calibrated`, `wavelet_prior`) route by burstiness as
+  designed, but that does not improve average accuracy. The burstiness score is a good label-free
+  anomaly alarm (NAB: best F1, about 30% fewer false alarms than a rolling z-score).
 - Code, tests and tooling are complete (`pytest`; see section 10 for the count).
 - Datasets: ETTh1, ETTh2, ETTm1, ETTm2, Weather, Exchange-rate, Electricity, Traffic, ILI (standard
   long-term-forecasting splits) and the labelled NAB realKnownCause anomaly series.
 - Training happens on Colab ([`notebooks/colab_sage_ts.ipynb`](notebooks/colab_sage_ts.ipynb)). The
-  current numbers use the small `configs/cpu_full.yaml` model with seed 0. Next: seeds 1 and 2
-  (`configs/cpu_full_seeds12.yaml`), then the full-size `configs/midsem.yaml`.
+  current numbers use the small `configs/cpu_full.yaml` model (seeds 0 to 2, plus `configs/router_fix.yaml`).
+  Next: the full-size `configs/midsem.yaml` and its companion `configs/midsem_routers.yaml`; combine
+  the result folders with `scripts/merge_grids.py`.
 - The demo app assets in `app/assets/` come from the real ETTh1 checkpoints (SAGE-TS wavelet-only router,
   test MSE 0.375). The screenshots below are older and were taken with the tiny smoke-test checkpoint.
 
@@ -107,7 +109,7 @@ The app needs the files in `app/assets/`. They are created by:
 ### 3. Reproduce the CPU checks
 
 ```powershell
-.venv\Scripts\python -m pytest -q                                                   # 154 tests (about 3 to 6 min on a 12-core CPU)
+.venv\Scripts\python -m pytest -q                                                   # 161 tests (about 3 to 6 min on a 12-core CPU)
 .venv\Scripts\python experiments/train.py --config configs/tiny.yaml --dataset ETTh1 --model mamba   # tiny end-to-end run
 .venv\Scripts\python experiments/run_grid.py --config configs/tiny_grid.yaml --results-dir results/tiny_grid --device cpu
 .venv\Scripts\python experiments/make_tables.py --csv results/tiny_grid/results.csv
@@ -178,7 +180,11 @@ Writes `heatmap.png`, `routing_fraction.png`, `forecast_examples.png`, `ablation
 ### 7. Burst-stratified evaluation and router diagnostics (inference only)
 
 ```powershell
-.venv\Scripts\python experiments/burst_analysis.py --results-dir results/colab/cpu_full --device cpu
+# combine Colab result folders first (results.csv + checkpoints; checks duplicates and model sizes)
+.venv\Scripts\python scripts/merge_grids.py --out results/colab/cpu_full_all `
+  results/colab/cpu_full results/colab/cpu_full_seeds12 results/colab/router_fix
+.venv\Scripts\python experiments/make_tables.py --csv results/colab/cpu_full_all/results.csv
+.venv\Scripts\python experiments/burst_analysis.py --results-dir results/colab/cpu_full_all --device cpu
 ```
 
 Splits the test windows by input burstiness (threshold = train 90th percentile), reports MSE on bursty
@@ -614,7 +620,7 @@ Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `
 | `sage/models/wavelet.py` | causal Haar details, per-step and per-patch burstiness |
 | `sage/models/experts.py` | `MambaExpert`, `TransformerExpert` |
 | `sage/models/baselines.py` | `PatchForecaster` (mamba_only, transformer_only) |
-| `sage/models/sage_ts.py` | `SAGETS` with the four routers and the entropy loss |
+| `sage/models/sage_ts.py` | `SAGETS` with the six routers, router calibration and the entropy loss |
 | `sage/models/factory.py` | one code path to build any model from a name and config |
 | `sage/utils/trainer.py` | shared Trainer (schedule, early stopping, best/last checkpoints, resume) |
 | `sage/utils/checkpoint.py` | rebuild a model from a run folder (`meta.json` or `metrics.json`) |
@@ -623,10 +629,11 @@ Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `
 | `experiments/train.py` | train one model on ETT |
 | `experiments/run_grid.py` | resumable grid |
 | `experiments/make_tables.py`, `make_figures.py` | tables and figures |
+| `scripts/merge_grids.py` | combine several grid result folders (results.csv + checkpoints) into one, with safety checks |
 | `experiments/synthetic_experiment.py` | synthetic spike experiment |
 | `app/` | Streamlit demo |
 | `scripts/` | data download, Kaggle runner, asset export, demo figures, window counts |
-| `tests/` | 154 tests |
+| `tests/` | 161 tests |
 | `docs/demo_script.md` | 6-step presentation script |
 | `ss/` | app screenshots used in this README |
 
@@ -637,7 +644,7 @@ Outputs (git-ignored): `results/results.csv`, `results/ckpt/<run_id>/{best.pt,la
 
 ## 10. Tests
 
-`pytest` runs 154 tests covering the wavelet filters and causality, RevIN, patching, data borders and
+`pytest` runs 161 tests covering the wavelet filters and causality, RevIN, patching, data borders and
 scaler, synthetic generators, metrics, baselines, SAGE-TS routers and gradients, the trainer and resume,
 the grid (expansion to 43 runs, filter, csv append and skip, real `run_one` plus resume), the table
 renderer (bold placement, mean +/- std), the analysis helpers, all five figures at 300 dpi, the demo core
@@ -649,8 +656,9 @@ first for the full set.
 
 ## 11. Known limitations and notes
 
-- The learned router can converge to near-constant gates with little training; the entropy term is
-  meant to counter this and its effect must be checked on the real runs.
+- The free `learned` router converges to near-constant or inverted gates on the real runs (3 seeds; see
+  `docs/results.md`, section 3). The entropy term does not prevent it. `wavelet_prior` (wavelet rule plus
+  a zero-initialised learned correction) keeps the intended ordering.
 - mambapy is pure PyTorch, so on CPU the selective scan dominates run time. Two torch threads per process
   is about as fast as ten, so parallel processes give better throughput.
 - The gate of the `random` router and the `length_based` router carries no information about the input.

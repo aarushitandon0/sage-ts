@@ -137,17 +137,24 @@ monitoring tools.
 
 ### Questions to expect, with honest answers
 
-- **"Is it more accurate than PatchTST/DLinear?"** Not reliably, and say so. With one seed and a
-  small model, a SAGE-TS variant is best on ETTh1 (0.375) and ETTh2 (0.294), but only 0.001 to 0.003
-  ahead of the Transformer-only baseline, which is within seed noise. DLinear wins on Exchange-rate.
-  The research contribution is the benchmark, the routing analysis and the anomaly alarm, not a new
-  accuracy record.
-- **"Does the router learn what you intended?"** The wavelet router does. The free learned router
-  does not: it collapses onto Mamba or even inverts the mapping, on synthetic and real data alike.
-  That is a finding, and it motivates the next step (anchoring the learned gate to the wavelet prior).
+- **"Is it more accurate than PatchTST/DLinear?"** No, and say so. Over 3 seeds with a small model,
+  the best SAGE-TS router reaches 0.377 ± 0.001 MSE on ETTh1 against 0.378 ± 0.003 for Transformer-only,
+  and 0.293 ± 0.005 on ETTh2 against 0.296 ± 0.004. Both gaps are smaller than the seed-to-seed spread.
+  On ETTh2 most routers are worse than Transformer-only, and DLinear wins on Exchange-rate. For context,
+  the iTransformer paper (ICLR 2024, Table 10, L = 96) reports ETTh1 H = 96 MSE of 0.386 for both
+  iTransformer and DLinear, and 0.414 for PatchTST in its setup, so our baselines are in a sensible
+  range. The contribution is the benchmark, the routing analysis and the anomaly alarm, not an accuracy
+  record.
+- **"Does the router learn what you intended?"** The free learned router does not: it collapses onto
+  Mamba or inverts the mapping, on synthetic and real data alike. Two fixes do: a wavelet router whose
+  threshold is calibrated on train data (about a 50/50 split on ETTh, corr +0.92 to +0.99) and a wavelet
+  prior with a learned correction (corr stays at +0.5 or higher after training, in every seed). Correct
+  routing did not translate into better average accuracy, which is itself the honest finding.
 - **"Isn't it just a bigger model?"** It has about twice the parameters of one expert. The `random`
-  router control has the same size, so if `learned` beats `random`, the gain comes from routing, not
-  from size. Currently they are within 0.01 of each other, so no routing gain is shown yet.
+  router control has the same size, so if a content router beats `random`, the gain comes from routing,
+  not from size. On average MSE they are within seed noise of each other. The one place content routing
+  shows a consistent edge is ETTh1's bursty test windows (wavelet routers 0.320 against 0.341 for
+  random), but that rests on only 72 windows.
 - **"Why wavelets?"** They are cheap and causal, need no training, and measure local change at several
   time scales at once, which is the definition of a burst.
 - **"Can the alarm replace a real anomaly detector?"** It is a strong label-free baseline, not a
@@ -158,9 +165,10 @@ monitoring tools.
 
 ## 7. What would make the product claim stronger (future work)
 
-1. Seeds 1 and 2 (`configs/cpu_full_seeds12.yaml`) and then the full-size grids on Colab.
-2. Fix the learned router (anchor it to the wavelet prior or use a load-balancing loss) and calibrate
-   the wavelet router's threshold on train data. See `docs/results.md`, section 6.
+1. The full-size grids on Colab (`configs/midsem.yaml` and `configs/midsem_routers.yaml`). Seeds 1
+   and 2 of the small grid and the router fixes are done (`docs/results.md`).
+2. A forecasting benchmark that is actually bursty (the ETT test periods are mostly calm), where
+   content routing has a real chance to matter.
 3. Add a **model-based alarm**: forecast residual × burstiness. The forecaster may then catch slow
    failures that the score alone misses.
 4. A parameter-matched comparison (SAGE-TS at d_model 96 against single experts at d_model 128).

@@ -1,4 +1,4 @@
-# Handoff: state of SAGE-TS as of 2026-12-05
+# Handoff: state of SAGE-TS as of 2026-12-05 (second session)
 
 Read this first, then `CLAUDE.md` (rules and scope) and `docs/results.md` (all numbers so far).
 
@@ -14,102 +14,98 @@ Product framing (use cases, pitch, viva questions): `docs/product.md`.
 
 | Area | State | Where |
 |---|---|---|
-| Code, tests | complete; **154 tests pass** (`.venv\Scripts\python -m pytest -q`, about 3 to 6 min on CPU) | `sage/`, `experiments/`, `tests/` |
-| Datasets | ETTh1/2, ETTm1/2, weather, exchange_rate, national_illness downloaded; electricity/traffic need `--include-large`; NAB in `data/raw/nab/` | `sage/data/ett.py` registry, `scripts/download_data.py --all` |
-| Synthetic spike experiment | **done**, 30 runs, 3 seeds | `results/synthetic_results.csv`, `docs/results.md` section 4 |
-| Real-data grid, seed 0 (`configs/cpu_full.yaml`, 21 runs, d_model 64) | **done on Colab T4** | local copy in `results/colab/cpu_full/` (from the user's zip; git-ignored); `docs/results.md` sections 1 to 3 |
-| Burst-stratified evaluation and router diagnostics | **done** for seed 0 | `experiments/burst_analysis.py`; `results/colab/cpu_full/analysis/` |
-| NAB anomaly benchmark | **done** | `experiments/anomaly_benchmark.py`; `results/anomaly/`; `docs/results.md` section 5 |
-| Demo app | assets re-exported from the real ETTh1 checkpoints (wavelet-only router) | `app/`; run `.venv\Scripts\python -m streamlit run app/streamlit_app.py` |
-| Seeds 1 and 2 (`configs/cpu_full_seeds12.yaml`, 42 runs) | **running on Colab when this was written** (user started it) | will land in `MyDrive/sagets_results/cpu_full/` |
-| Router fixes `wavelet_calibrated`, `wavelet_prior` | **implemented and tested, NOT trained yet** | `sage/models/sage_ts.py`, `configs/router_fix.yaml` |
-| Full-size grids (`midsem.yaml` 43 runs, `extended.yaml` 120 runs) | not run | Colab notebook |
+| Code, tests | complete; **161 tests pass** (`.venv\Scripts\python -m pytest -q`, about 3 min on CPU) | `sage/`, `experiments/`, `scripts/`, `tests/` |
+| Datasets | ETTh1/2, ETTm1/2, weather, exchange_rate, national_illness downloaded; electricity/traffic need `--include-large`; NAB in `data/raw/nab/` | `sage/data/ett.py`, `scripts/download_data.py --all` |
+| Synthetic spike experiment | **done**, 30 runs, 3 seeds | `docs/results.md` section 4 |
+| Small real-data grid, seeds 0 to 2 (`cpu_full` + `cpu_full_seeds12`, 63 runs) | **done on Colab T4** | `docs/results.md` section 1 |
+| Router fixes `wavelet_calibrated`, `wavelet_prior` (`router_fix`, 18 runs) | **done on Colab T4** | `docs/results.md` sections 1 and 3 |
+| All 81 small-grid runs combined | **done** with `scripts/merge_grids.py` | local: `results/colab/cpu_full_all/` (git-ignored): results.csv, tables, ckpt/, analysis/, figs_learned/, figs_wavelet_calibrated/ |
+| Burst-stratified evaluation, router diagnostics | **done**, 3 seeds, all 9 models | `results/colab/cpu_full_all/analysis/`; `docs/results.md` sections 2 and 3 |
+| NAB anomaly benchmark | **done** | `results/anomaly/`; `docs/results.md` section 5 |
+| Literature numbers | **verified** for ETTh1/ETTh2 (iTransformer paper, Table 10); Exchange not verified, not quoted | `docs/results.md` section 1 |
+| Figures in `docs/figs/` | regenerated from the 3-seed grid (ablation bar with all 9 models, burst plot, learned and calibrated heatmaps) | `docs/figs/` |
+| Demo app | assets from the seed-0 ETTh1 wavelet-only checkpoint (unchanged) | `app/` |
+| Full-size grids `midsem` (43 runs) + `midsem_routers` (24 runs) | **not run**: the next Colab step | `configs/midsem.yaml`, `configs/midsem_routers.yaml` |
 
-## 3. Key findings so far (honest)
+## 3. Key findings (3 seeds, small model, honest)
 
-1. With seed 0 and the small model, SAGE-TS is competitive but **not reliably better** than
-   Transformer-only (gaps of 0.001 to 0.003 MSE). DLinear wins on Exchange-rate.
-2. The free **learned router routes backwards**: correlation(burstiness, gate) is −0.08 to −0.42, and on
-   ETTh1 it collapses to about 1% Transformer. The same behaviour appears in the synthetic experiment.
-3. The **wavelet-only router routes by burstiness** (corr +0.85 to +0.98) but is miscalibrated: its
-   centre log(1+3) = 1.39 comes from synthetic data, the real train medians are 1.62 to 1.78, so it sends
-   76 to 96% of patches to the Transformer. This motivated the two router fixes.
-4. The **burstiness score is a good anomaly alarm**: on NAB it has the best event F1 (0.283) and about
-   30% fewer false alarms than a rolling z-score at the 99.5 threshold.
+1. **No SAGE-TS router beats Transformer-only by more than seed noise** on ETTh1, ETTh2 or Exchange.
+   Paired by seed, every favourable gap is smaller than its standard deviation. On ETTh2 most routers are
+   worse than Transformer-only. DLinear has the best Exchange MSE.
+2. The free **learned router routes backwards** (negative corr in 11 of 12 seed and layer cases on ETTh)
+   and collapses onto Mamba on ETTh1.
+3. **`wavelet_calibrated` works as intended mechanically**: Transformer share 0.45 (ETTh1) and 0.49 (ETTh2),
+   corr +0.92 to +0.99. On Exchange it is 0.82, because the test period is burstier than train.
+4. **`wavelet_prior` does not collapse or invert** (corr at least +0.50 in every seed and layer), so the
+   handoff's fallback (a load-balancing loss) is not needed. No accuracy gain either.
+5. The only consistent routing effect: on ETTh1's 72 bursty test windows the pure wavelet routers
+   (0.320) beat Transformer-only (0.365), learned (0.356) and random (0.341). DLinear and Mamba-only are as
+   good there.
+6. The burstiness score is a good anomaly alarm (NAB: best event F1, about 30% fewer false alarms than a
+   rolling z-score).
 
-## 4. Rules that matter for the next session
+## 4. Things fixed in this session
 
-- **All training runs on Google Colab, never on the local laptop** (user's instruction: the laptop
-  needs about 6 hours for 21 small runs; a T4 needs well under one). Local CPU is fine for inference,
-  analysis, tests and figures.
+- `experiments/make_figures.py`: `NAMES` lacked `dlinear` and the two new routers, so `forecast_examples`
+  crashed for them and **`ablation_bar` silently left them out**. Fixed; regression test added.
+- `notebooks/colab_sage_ts.ipynb` cell 7: it hardcoded the seed-0 learned/mamba/transformer checkpoints.
+  In grids without them (seeds12, router_fix), `make_figures` failed and the cell **copied stale figures
+  from an earlier run** into the results folder. All `figs/` folders in the seeds12 and router_fix zips
+  are therefore copies of the cpu_full figures, so do not use them. The cell now skips cleanly.
+- The Colab runs wrote to separate Drive folders (not into `cpu_full` as the configs suggested).
+  `scripts/merge_grids.py` combines folders safely: it refuses duplicate run ids, missing checkpoints and
+  model-size mismatches. The notebook now says "one folder per grid, merge locally".
+- `experiments/burst_analysis.py`: readable x labels with 9 models.
+
+## 5. Rules that matter for the next session
+
+- **All training runs on Google Colab, never on the local laptop.** Local CPU is fine for inference,
+  analysis, tests and figures (the 81-run burst analysis took about 16 min on a 12-core CPU).
 - `CLAUDE.md` hard rules still apply: no leakage, train-only scalers, normalised-scale metrics, seeded
   runs, mambapy only, tests for every module, ask before any design change.
-- Do not quote published baseline numbers unless they are verified from the paper. An earlier
-  unverified "DLinear paper 0.386" claim was retracted.
-- Commits are local. The user pushes to GitHub (`origin`, `aarushitandon0/sage-ts`) themselves;
-  Colab clones from there, so **new code must be pushed before a Colab run can use it**.
+- Quote published numbers only if verified from the paper text (see section 1 of results.md for the
+  ones that are).
+- Commits are local. The user pushes to GitHub (`origin`); Colab clones from there, so **new code must
+  be pushed before a Colab run can use it**.
 
-## 5. Exact next steps
+## 6. Exact next steps
 
-### Step 1: collect the seeds 1 and 2 run (already running on Colab)
-When it finishes, the user downloads `MyDrive/sagets_results/cpu_full/` as a zip (with `ckpt/`).
-Then, locally:
+### Step 1: full-size grid on Colab (user)
+1. `git push origin main` (this session's commits, which include `configs/midsem_routers.yaml` and the
+   notebook fix).
+2. Colab notebook: `Runtime -> Change runtime type -> T4 GPU`. Cell 4: `CONFIG = 'midsem'` (the default
+   now), `RESULTS_NAME = CONFIG`. `Run all`. Cell 4 prints the time estimate (an upper bound). If the
+   session disconnects, rerun all cells: finished runs are skipped and the interrupted one resumes.
+3. In a later session (never two sessions on the same folder at once): `CONFIG = 'midsem_routers'`, Run all.
+4. Download both Drive folders `MyDrive/sagets_results/midsem/` and `.../midsem_routers/` as zips (with
+   `ckpt/`) into the repo root.
 
+### Step 2: local analysis (Claude)
 ```powershell
-# unzip into a fresh folder, replacing the seed-0-only copy
-Remove-Item -Recurse -Force results\colab\cpu_full
-Expand-Archive <zip> -DestinationPath results\colab
-.venv\Scripts\python experiments/make_tables.py --csv results/colab/cpu_full/results.csv
-.venv\Scripts\python experiments/burst_analysis.py --results-dir results/colab/cpu_full --device cpu
+Expand-Archive <midsem zip> -DestinationPath results\colab
+Expand-Archive <midsem_routers zip> -DestinationPath results\colab
+.venv\Scripts\python scripts/merge_grids.py --out results/colab/midsem_all results/colab/midsem results/colab/midsem_routers
+.venv\Scripts\python experiments/make_tables.py --csv results/colab/midsem_all/results.csv
+.venv\Scripts\python experiments/burst_analysis.py --results-dir results/colab/midsem_all --device cpu
+$C = "results/colab/midsem_all/ckpt"
+.venv\Scripts\python experiments/make_figures.py --sage-ckpt $C/ETTh1_sage_learned_L96_H96_s0 `
+  --sage-ckpt-ettm1 $C/ETTm1_sage_learned_L96_H96_s0 --mamba-ckpt $C/ETTh1_mamba_only_L96_H96_s0 `
+  --transformer-ckpt $C/ETTh1_transformer_only_L96_H96_s0 --results-csv results/colab/midsem_all/results.csv `
+  --out-dir results/colab/midsem_all/figs --device cpu
 ```
+Then add a "full-size grid" section to `docs/results.md` (ETTh1/ETTm1, H 96 and 192, mean ± std over
+2 seeds, paired gaps against Transformer-only, router diagnostics), and update README status,
+`docs/product.md` section 6 and this file.
 
-Update `docs/results.md` sections 1 to 3 with mean ± std over 3 seeds. Key question: is any SAGE-TS
-gap larger than its standard deviation?
+### Step 3 (optional)
+- Re-export the demo assets with the `wavelet_calibrated` router (it routes about 50/50, which shows the
+  mechanism better than wavelet-only's 83% Transformer):
+  `scripts/export_demo_assets.py --sage-ckpt results/colab/cpu_full_all/ckpt/ETTh1_sage_wavelet_calibrated_L96_H96_s0`,
+  then retake the screenshots in `ss/`. Not done yet, because it changes what the demo shows.
+- A genuinely bursty forecasting benchmark (results.md section 6, item 5). This is new scope, so ask first.
 
-### Step 2: train the router fixes on Colab
-1. The user pushes this commit (`git push origin main`).
-2. After step 1's Colab run has finished (two sessions must never append to the same results.csv),
-   in the Colab notebook cell 4: `CONFIG = 'router_fix'`, `RESULTS_NAME = 'cpu_full'`, then Run all.
-   18 runs (3 datasets × 2 routers × 3 seeds); the notebook's cell 4 prints the time estimate.
-3. Download the zip and repeat the local commands of step 1.
+## 7. Local-only data (git-ignored)
 
-What to look for in `analysis/burst_analysis.md`:
-- `wavelet_calibrated`: Transformer share should be about 0.5 and corr strongly positive. Does its MSE
-  beat `wavelet_only` and the `random` control (same size)?
-- `wavelet_prior`: does corr stay positive after training (no collapse)? If it still collapses or
-  inverts, the next fix is a load-balancing loss in place of the entropy term. That is a design
-  change, so ask the user first.
-
-### Step 3 (if GPU time allows): full-size grid
-`CONFIG = 'midsem'` (43 runs, d_model 128, ETTh1/ETTm1, H 96 and 192, 2 seeds). Consider adding
-`wavelet_calibrated` / `wavelet_prior` to its `routers` list if step 2 shows they help. Changing an
-existing config's grid is fine, but say so in the results.
-
-### Step 4: write-up
-- Fill in verified literature numbers (PatchTST, iTransformer, DLinear at L = 96) in
-  `docs/results.md` section 1, with citations.
-- Regenerate figures from the best checkpoints (`experiments/make_figures.py`, see the README section
-  "Figures from trained checkpoints") and copy them to `docs/figs/`.
-- If a new router clearly works, re-export the demo assets with it
-  (`scripts/export_demo_assets.py --sage-ckpt <ETTh1 run>`) and retake the app screenshots in `ss/`.
-- Update `docs/product.md` section 6 (viva answers) with the final numbers.
-
-## 6. File map of what was added in the 2026-12-05 sessions
-
-| File | Purpose |
-|---|---|
-| `sage/data/ett.py` | dataset registry and standard splits for all forecasting datasets |
-| `sage/data/nab.py`, `sage/utils/anomaly.py`, `experiments/anomaly_benchmark.py` | NAB anomaly benchmark |
-| `sage/models/dlinear.py` | DLinear baseline |
-| `sage/models/sage_ts.py` | + `wavelet_calibrated`, `wavelet_prior` routers, `calibrate_router` |
-| `sage/models/factory.py` | + `calibrate_model` (called by `run_grid.py` and `train.py` before training) |
-| `experiments/burst_analysis.py` | burst-stratified error and router diagnostics for a finished grid |
-| `configs/cpu_full.yaml`, `cpu_full_seeds12.yaml`, `router_fix.yaml`, `extended.yaml` | grids |
-| `notebooks/colab_sage_ts.ipynb`, `scripts/colab_run.sh` | Colab training (results on Google Drive) |
-| `scripts/run_cpu_grid.sh` | local CPU sharded grid (kept for completeness; do not use per the user's rule) |
-| `docs/results.md`, `docs/product.md`, `docs/figs/` | results write-up, product framing, figures |
-| `tests/test_datasets.py`, `test_dlinear.py`, `test_anomaly.py`, `test_burst_analysis.py`, `test_router_fixes.py` | new tests |
-
-Local-only (git-ignored) data the next session can use directly: `results/colab/cpu_full/` (21 seed-0
-checkpoints and analysis), `results/synthetic_runs/`, `results/anomaly/`, and the user's two zips in the
-repo root (`*.zip`, ignored).
+`results/colab/cpu_full/` (seed 0), `results/colab/cpu_full_seeds12/`, `results/colab/router_fix/` (the
+extracted Colab zips) and `results/colab/cpu_full_all/` (the merged grid, tables, analysis and figures),
+`results/synthetic_runs/`, `results/anomaly/`, and the user's zips in the repo root.
