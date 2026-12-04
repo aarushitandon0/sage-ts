@@ -58,3 +58,17 @@ def build_model(
     if name == "dlinear":
         return DLinear(L, H)
     return PatchForecaster(name.split("_")[0], L, H, **model_cfg)
+
+
+def calibrate_model(model: nn.Module, train_dataset) -> float | None:
+    """Data-dependent router initialisation from the TRAIN split (no-op for models that do not need it).
+
+    Args:
+        model: Any forecaster.
+        train_dataset: The training dataset (items start with the lookback ``x``).
+
+    Returns:
+        The calibrated wavelet centre for ``wavelet_calibrated`` / ``wavelet_prior`` SAGE-TS, else None.
+    """
+    fn = getattr(model, "calibrate_router", None)
+    return fn(train_dataset) if fn is not None else None

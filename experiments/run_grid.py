@@ -27,7 +27,7 @@ from pathlib import Path
 import torch
 
 from sage.data.ett import get_loaders, split_borders
-from sage.models.factory import build_model, run_label
+from sage.models.factory import build_model, calibrate_model, run_label
 from sage.models.layers import count_parameters
 from sage.models.sage_ts import ROUTER_TYPES
 from sage.utils.checkpoint import split_label
@@ -157,8 +157,10 @@ def run_one(spec: RunSpec, cfg: dict, device, results_dir: Path, resume: bool) -
         max_rows=cfg["data"]["max_rows"],
     )
     model = build_model(spec.model, spec.L, spec.H, cfg["model"], router=spec.router, sage_cfg=cfg["sage"], seed=spec.seed)
+    router_c = calibrate_model(model, train_dl.dataset)  # train split only; None for most models
     n_params = count_parameters(model)
     (ckpt_dir / "meta.json").write_text(json.dumps({
+        "router_c": router_c,
         "run_id": spec.run_id, "dataset": spec.dataset, "model": spec.model, "router": spec.router,
         "L": spec.L, "H": spec.H, "seed": spec.seed, "model_cfg": cfg["model"], "sage_cfg": cfg["sage"],
         "max_rows": cfg["data"]["max_rows"],

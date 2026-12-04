@@ -20,6 +20,15 @@ Router types:
                  length rule; it is NOT an exact reproduction of SST.
     random       g ~ Bernoulli(0.5) per (series, patch); fresh draws in training, a fixed draw
                  (seeded by ``router_seed`` and layer index) in eval.
+    wavelet_calibrated
+                 as wavelet_only, but the centre c is initialised to the median log1p(b) of the
+                 TRAIN split (:meth:`SAGETS.calibrate_router`), so the routing split starts near
+                 50/50 on the dataset at hand instead of using the synthetic-data value log1p(3).
+    wavelet_prior
+                 sigmoid(a * (log1p(b) - c) + MLP_i([log1p(b), xn])): the calibrated wavelet rule
+                 plus a per-layer learned correction whose output layer is zero-initialised, so
+                 training starts exactly at the wavelet rule (fix for the learned router collapsing
+                 or inverting the calm->Mamba / bursty->Transformer mapping).
 
 Training loss (``training_loss``): MSE + ent_weight * warmup * mean_layers(mean(H_bin(g))),
 warmup = min(1, epoch / ent_warmup_epochs) set through ``set_epoch`` (0-indexed epochs).
@@ -39,7 +48,9 @@ from sage.models.layers import FeedForward, FlattenHead, PatchEmbedding, fold_ch
 from sage.models.revin import RevIN
 from sage.models.wavelet import WaveletBurstiness
 
-ROUTER_TYPES = ("learned", "wavelet_only", "length_based", "random")
+ROUTER_TYPES = ("learned", "wavelet_only", "length_based", "random", "wavelet_calibrated", "wavelet_prior")
+CALIBRATED_ROUTERS = ("wavelet_calibrated", "wavelet_prior")
+WAVELET_ROUTERS = ("wavelet_only",) + CALIBRATED_ROUTERS
 
 
 def binary_entropy(g: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
@@ -118,7 +129,7 @@ class SAGETS(nn.Module):
         n_heads: Attention heads.
         d_ff: FFN hidden width.
         dropout: Dropout rate.
-        router_type: One of ``learned``, ``wavelet_only``, ``length_based``, ``random``.
+        router_type: One of :data:`ROUTER_TYPES`.
         use_exchange: Cross-attention exchange between experts.
         ent_weight: Weight of the gate-entropy penalty.
         ent_warmup_epochs: Epochs over which the penalty ramps from 0 to full weight.
@@ -159,12 +170,16 @@ class SAGETS(nn.Module):
         self.embed = PatchEmbedding(L, patch_len, stride, d_model)
         self.n_patches = self.embed.n_patches
         self.layers = nn.ModuleList(
-            SAGELayer(d_model, n_heads, d_ff, dropout, use_exchange, router_type == "learned")
+            SAGELayer(d_model, n_heads, d_ff, dropout, use_exchange, router_type in ("learned", "wavelet_prior"))
             for _ in range(n_layers)
         )
-        if router_type == "wavelet_only":
+        if router_type in WAVELET_ROUTERS:
             self.gate_a = nn.Parameter(torch.tensor(2.0))
-            self.gate_c = nn.Parameter(torch.tensor(math.log1p(3.0)))
+            self.gate_c = nn.Parameter(torch.tensor(math.log1p(3.0)))  # calibrated routers overwrite this
+        if router_type == "wavelet_prior":
+            for layer in self.layers:  # correction starts at exactly 0 -> initial gate = wavelet rule
+                nn.init.zeros_(layer.router[-1].weight)
+                nn.init.zeros_(layer.router[-1].bias)
         self.head = FlattenHead(self.n_patches, d_model, H, dropout)
         n_recent = math.ceil(self.n_patches / 3)
         length_gate = torch.zeros(self.n_patches)
@@ -177,14 +192,46 @@ class SAGETS(nn.Module):
         Bp, N, _ = xn.shape
         if self.router_type == "learned":
             return torch.sigmoid(self.layers[i].router(torch.cat([logb, xn], dim=-1)))
-        if self.router_type == "wavelet_only":
+        if self.router_type in ("wavelet_only", "wavelet_calibrated"):
             return torch.sigmoid(self.gate_a * (logb - self.gate_c))
+        if self.router_type == "wavelet_prior":
+            prior = self.gate_a * (logb - self.gate_c)
+            return torch.sigmoid(prior + self.layers[i].router(torch.cat([logb, xn], dim=-1)))
         if self.router_type == "length_based":
             return self.length_gate.view(1, N, 1).expand(Bp, N, 1)
         if self.training:  # random: fresh draws from the (seeded) global RNG
             return torch.bernoulli(torch.full((Bp, N, 1), 0.5, device=xn.device))
         gen = torch.Generator().manual_seed(self.router_seed * 1000 + i)  # random: fixed at eval
         return torch.bernoulli(torch.full((Bp, N, 1), 0.5), generator=gen).to(xn.device)
+
+    @torch.no_grad()
+    def calibrate_router(self, dataset, max_windows: int = 4096) -> float | None:
+        """Set the wavelet centre c to the median log1p(patch burstiness) of training windows.
+
+        Only for ``wavelet_calibrated`` and ``wavelet_prior`` (returns None otherwise). Call it with the
+        TRAIN split before training. Windows are taken at evenly spaced indices (no RNG is consumed, so
+        the training shuffle is unchanged), and only their lookback ``x`` is used.
+
+        Args:
+            dataset: A dataset whose items start with the lookback window ``x`` of shape (L, C).
+            max_windows: Upper bound on the number of windows scored.
+
+        Returns:
+            The calibrated value of c, or None for other routers.
+        """
+        if self.router_type not in CALIBRATED_ROUTERS:
+            return None
+        device = self.gate_c.device
+        n = len(dataset)
+        idx = torch.linspace(0, n - 1, min(n, max_windows)).round().long().unique().tolist()
+        vals = []
+        for k in range(0, len(idx), 512):
+            x = torch.stack([dataset[j][0] for j in idx[k : k + 512]]).to(device)
+            z = fold_channels(RevIN(num_features=1, affine=False)(x, "norm"))
+            vals.append(torch.log1p(self.burst(z)).flatten().cpu())
+        c = float(torch.cat(vals).median())
+        self.gate_c.fill_(c)
+        return c
 
     # ------------------------------------------------------------------ forward
     def forward(self, x: torch.Tensor, return_aux: bool = False):

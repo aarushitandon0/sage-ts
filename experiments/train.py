@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from sage.data.ett import dataset_names, get_loaders
-from sage.models.factory import build_model, canonical_name, run_label
+from sage.models.factory import build_model, calibrate_model, canonical_name, run_label
 from sage.models.sage_ts import ROUTER_TYPES
 from sage.models.layers import count_parameters
 from sage.utils.config import load_config
@@ -56,6 +56,9 @@ def main() -> None:
         args.dataset, L, H, cfg["data"]["batch_size"], cfg["data"]["num_workers"], max_rows=cfg["data"]["max_rows"]
     )
     model = build_model(name, L, H, cfg["model"], router=args.router, sage_cfg=cfg["sage"], seed=args.seed)
+    router_c = calibrate_model(model, train_dl.dataset)  # train split only
+    if router_c is not None:
+        print(f"router centre c calibrated on train: {router_c:.3f}")
     n_params = count_parameters(model)
     print(f"{label} on {args.dataset} L={L} H={H} seed={args.seed} device={device} | params {n_params:,}")
     print(f"windows: train {len(train_dl.dataset)} val {len(val_dl.dataset)} test {len(test_dl.dataset)}")
