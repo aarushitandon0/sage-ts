@@ -1,14 +1,21 @@
 """Resumable experiment grid: every finished run appends one row to ``<results-dir>/results.csv``.
 
-A run is identified by (dataset, model, router, L, H, seed). Finished runs are skipped on restart;
-an interrupted run restarts from scratch, or continues from ``ckpt/<run_id>/last.pt`` with --resume.
-The grid (cross product plus one-off ``extra`` runs) lives in the config's ``grid`` section.
+A run is identified by (dataset, model, router, variant tags, L, H, seed). Finished runs are skipped on
+restart; an interrupted run restarts from scratch, or continues from ``ckpt/<run_id>/last.pt`` with
+--resume. The grid (cross product plus one-off ``extra`` runs) lives in the config's ``grid`` section.
+A ``grid.models`` entry may carry variant tags joined by ``+`` (``transformer_only+lin``,
+``sage_ts+lin+pm``; see sage/models/factory.py); ``extra`` variants use table labels
+(``sage_wavelet_prior_lin``).
+
+``--protocol <json>`` overrides ``train`` and ``model`` keys of the config with a protocol selected by
+``experiments/select_by_val.py`` (a protocol may not change the grid).
 
 Usage:
     python experiments/run_grid.py --config configs/midsem.yaml --device cuda
     python experiments/run_grid.py --config configs/midsem.yaml --dry-run
     python experiments/run_grid.py --config configs/midsem.yaml --filter ETTh1,sage_learned,H96
     python experiments/run_grid.py --config configs/tiny_grid.yaml --results-dir results/tiny_grid --device cpu
+    python experiments/run_grid.py --config configs/final_small.yaml --protocol <dir>/selected_protocol.json
 """
 
 from __future__ import annotations
@@ -27,24 +34,24 @@ from pathlib import Path
 import torch
 
 from sage.data.ett import get_loaders, split_borders
-from sage.models.factory import build_model, calibrate_model, run_label
+from sage.models.factory import build_model, calibrate_model, check_tags, run_label
 from sage.models.layers import count_parameters
 from sage.models.sage_ts import ROUTER_TYPES
-from sage.utils.checkpoint import split_label
+from sage.utils.checkpoint import split_label, split_tags
 from sage.utils.config import load_config
 from sage.utils.seed import resolve_device, set_seed
 from sage.utils.trainer import Trainer
 
 FIELDS = [
     "run_id", "dataset", "model", "router", "L", "H", "seed", "mse", "mae", "params", "sec_per_epoch",
-    "peak_mem_mb", "epochs_run", "best_val_mse", "wall_sec", "device",
+    "peak_mem_mb", "epochs_run", "best_val_mse", "wall_sec", "device", "tags",
 ]
 TIMING_ROWS = 2000  # dry-run timing: tiny data slice (as configs/tiny.yaml), full model size
 
 
 @dataclass(frozen=True)
 class RunSpec:
-    """One grid cell. ``router`` is None for the single-expert baselines."""
+    """One grid cell. ``router`` is None for the single-expert baselines; ``tags`` are variant tags."""
 
     dataset: str
     model: str
@@ -52,11 +59,12 @@ class RunSpec:
     L: int
     H: int
     seed: int
+    tags: tuple[str, ...] = ()
 
     @property
     def label(self) -> str:
-        """Table label, e.g. ``mamba_only`` or ``sage_learned``."""
-        return run_label(self.model, self.router)
+        """Table label, e.g. ``mamba_only``, ``sage_learned`` or ``sage_wavelet_prior_lin_pm``."""
+        return run_label(self.model, self.router, self.tags)
 
     @property
     def run_id(self) -> str:
@@ -77,21 +85,23 @@ def build_specs(cfg: dict) -> list[RunSpec]:
         List of :class:`RunSpec`.
     """
     g = cfg["grid"]
-    variants: list[tuple[str, str | None]] = []
-    for m in g["models"]:
+    variants: list[tuple[str, str | None, tuple[str, ...]]] = []
+    for entry in g["models"]:
+        m, *tags = entry.split("+")
+        tags = check_tags(m, tags)
         if m == "sage_ts":
-            variants += [("sage_ts", r) for r in g["routers"]]
+            variants += [("sage_ts", r, tags) for r in g["routers"]]
         else:
-            variants.append((m, None))
+            variants.append((m, None, tags))
     specs = [
-        RunSpec(d, m, r, L, H, s)
-        for s in g["seeds"] for d in g["datasets"] for L in g["L"] for H in g["H"] for m, r in variants
+        RunSpec(d, m, r, L, H, s, t)
+        for s in g["seeds"] for d in g["datasets"] for L in g["L"] for H in g["H"] for m, r, t in variants
     ]
     for e in g["extra"]:
         for s in e["seeds"]:
             for label in e["variants"]:
                 m, r = split_label(label)
-                specs.append(RunSpec(e["dataset"], m, r, e["L"], e["H"], s))
+                specs.append(RunSpec(e["dataset"], m, r, e["L"], e["H"], s, check_tags(m, split_tags(label)[1])))
     for s in specs:
         if s.router is not None and s.router not in ROUTER_TYPES:
             raise ValueError(f"unknown router {s.router!r} in grid")
@@ -119,14 +129,25 @@ def read_done(csv_path: Path) -> set[str]:
 
 
 def append_row(csv_path: Path, row: dict) -> None:
-    """Append one result row (writing the header first if needed) and flush it to disk."""
+    """Append one result row (writing the header first if needed) and flush it to disk.
+
+    An existing file keeps its own header (files written before the ``tags`` column existed stay
+    readable); a row whose non-empty value has no column in that header is refused, never dropped.
+    """
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     new = not csv_path.exists() or csv_path.stat().st_size == 0
+    fields = FIELDS
+    if not new:
+        with open(csv_path, newline="") as f:
+            fields = next(csv.reader(f))
+        lost = [k for k in FIELDS if k not in fields and row.get(k) not in ("", None)]
+        if lost:
+            raise ValueError(f"{csv_path} has no column for {lost}; write this grid to a new results dir")
     with open(csv_path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w = csv.DictWriter(f, fieldnames=fields)
         if new:
             w.writeheader()
-        w.writerow({k: row[k] for k in FIELDS})
+        w.writerow({k: row[k] for k in fields})
         f.flush()
         try:
             os.fsync(f.fileno())
@@ -156,14 +177,15 @@ def run_one(spec: RunSpec, cfg: dict, device, results_dir: Path, resume: bool) -
         spec.dataset, spec.L, spec.H, cfg["data"]["batch_size"], cfg["data"]["num_workers"],
         max_rows=cfg["data"]["max_rows"],
     )
-    model = build_model(spec.model, spec.L, spec.H, cfg["model"], router=spec.router, sage_cfg=cfg["sage"], seed=spec.seed)
+    model = build_model(spec.model, spec.L, spec.H, cfg["model"], router=spec.router, sage_cfg=cfg["sage"],
+                        seed=spec.seed, tags=spec.tags)
     router_c = calibrate_model(model, train_dl.dataset)  # train split only; None for most models
     n_params = count_parameters(model)
     (ckpt_dir / "meta.json").write_text(json.dumps({
         "router_c": router_c,
         "run_id": spec.run_id, "dataset": spec.dataset, "model": spec.model, "router": spec.router,
-        "L": spec.L, "H": spec.H, "seed": spec.seed, "model_cfg": cfg["model"], "sage_cfg": cfg["sage"],
-        "max_rows": cfg["data"]["max_rows"],
+        "tags": list(spec.tags), "L": spec.L, "H": spec.H, "seed": spec.seed, "model_cfg": cfg["model"],
+        "sage_cfg": cfg["sage"], "train_cfg": cfg["train"], "max_rows": cfg["data"]["max_rows"],
     }, indent=2))
     tr = cfg["train"]
     trainer = Trainer(
@@ -181,7 +203,7 @@ def run_one(spec: RunSpec, cfg: dict, device, results_dir: Path, resume: bool) -
         "sec_per_epoch": sum(h["sec_per_epoch"] for h in history) / max(len(history), 1),
         "peak_mem_mb": max((h["peak_mem_mb"] for h in history), default=float("nan")),
         "epochs_run": len(history), "best_val_mse": trainer.best_val, "wall_sec": time.perf_counter() - t0,
-        "device": str(device),
+        "device": str(device), "tags": "+".join(spec.tags),
     }
 
 
@@ -203,7 +225,8 @@ def measure_tiny_epoch(spec: RunSpec, cfg: dict, device, n_batches: int = 3) -> 
     """
     set_seed(spec.seed)
     train_dl, val_dl, _ = get_loaders(spec.dataset, spec.L, spec.H, cfg["data"]["batch_size"], 0, max_rows=TIMING_ROWS)
-    model = build_model(spec.model, spec.L, spec.H, cfg["model"], router=spec.router, sage_cfg=cfg["sage"], seed=spec.seed)
+    model = build_model(spec.model, spec.L, spec.H, cfg["model"], router=spec.router, sage_cfg=cfg["sage"],
+                        seed=spec.seed, tags=spec.tags)
     with tempfile.TemporaryDirectory() as tmp:
         tr = cfg["train"]
         trainer = Trainer(model, device, tmp, max_epochs=1, lr=tr["lr"], patience=tr["patience"], log=lambda _: None)
@@ -250,7 +273,7 @@ def dry_run(specs: list[RunSpec], done: set[str], cfg: dict, device, results_dir
     total = 0.0
     per_label: dict[str, float] = {}
     for s in todo:
-        key = f"{device}|{s.model}|{s.router or ''}|L{s.L}"
+        key = f"{device}|{s.model}|{s.router or ''}|L{s.L}" + ("|" + "+".join(s.tags) if s.tags else "")
         if key not in cache:
             print(f"  timing tiny batches: {s.label} L={s.L} on {device} ...", flush=True)
             cache[key] = measure_tiny_epoch(s, cfg, device)
@@ -266,6 +289,28 @@ def dry_run(specs: list[RunSpec], done: set[str], cfg: dict, device, results_dir
     print(f"estimated upper bound (all {max_epochs} epochs, no early stop) on {device}: {total / 3600:.2f} hours")
 
 
+# ---------------------------------------------------------------------------- protocol
+def apply_protocol(cfg: dict, protocol: dict) -> dict:
+    """Return a copy of ``cfg`` with a selected training protocol applied.
+
+    Args:
+        cfg: Loaded config.
+        protocol: ``{"train": {...}, "model": {...}}``; only existing keys of those two sections.
+
+    Raises:
+        KeyError: another section, or a key the config does not have.
+    """
+    out = {k: dict(v) if isinstance(v, dict) else v for k, v in cfg.items()}
+    for section, values in protocol.items():
+        if section not in ("train", "model"):
+            raise KeyError(f"a protocol may only set 'train' and 'model' keys, got section {section!r}")
+        unknown = set(values) - set(cfg[section])
+        if unknown:
+            raise KeyError(f"unknown keys {sorted(unknown)} in protocol section {section!r}")
+        out[section].update(values)
+    return out
+
+
 # ---------------------------------------------------------------------------- main
 def parse_args() -> argparse.Namespace:
     """CLI arguments."""
@@ -276,6 +321,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--resume", action="store_true", help="continue an interrupted run from ckpt/<run_id>/last.pt")
     p.add_argument("--dry-run", action="store_true", help="print run count and estimated hours, then exit")
     p.add_argument("--filter", default=None, help="comma-separated terms, all must occur in the run id (e.g. ETTh1,sage_learned,H96)")
+    p.add_argument("--protocol", default=None, help="selected_protocol.json from experiments/select_by_val.py")
     return p.parse_args()
 
 
@@ -283,6 +329,10 @@ def main() -> None:
     """Run every selected, unfinished grid cell in order, appending a row per finished run."""
     args = parse_args()
     cfg = load_config(args.config)
+    if args.protocol:
+        proto = json.loads(Path(args.protocol).read_text())
+        cfg = apply_protocol(cfg, proto["overrides"])
+        print(f"protocol {proto['name']}: {proto['overrides']}", flush=True)
     device = resolve_device(args.device)
     results_dir = Path(args.results_dir)
     csv_path = results_dir / "results.csv"

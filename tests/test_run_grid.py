@@ -49,6 +49,78 @@ def test_midsem_routers_companion_grid():
     assert not {s.run_id for s in specs} & {s.run_id for s in rg.build_specs(base)}
 
 
+def test_variant_tags_in_grid_and_extra():
+    cfg = load_config(None)
+    cfg["grid"].update(datasets=["ETTh1"], H=[96], seeds=[0], models=["transformer_only+lin", "sage_ts+lin+pm"],
+                       routers=["wavelet_prior"], extra=[{"dataset": "ETTh1", "L": 96, "H": 96, "seeds": [0],
+                                                          "variants": ["sage_wavelet_calibrated", "mamba_only_lin"]}])
+    specs = rg.build_specs(cfg)
+    assert [s.run_id for s in specs] == [
+        "ETTh1_transformer_only_lin_L96_H96_s0", "ETTh1_sage_wavelet_prior_lin_pm_L96_H96_s0",
+        "ETTh1_sage_wavelet_calibrated_L96_H96_s0", "ETTh1_mamba_only_lin_L96_H96_s0"]
+    assert specs[1].tags == ("lin", "pm") and specs[2].tags == ()
+    cfg["grid"]["models"] = ["dlinear+lin"]
+    with pytest.raises(ValueError):
+        rg.build_specs(cfg)
+
+
+def test_append_row_refuses_to_drop_tags_in_old_csv(tmp_path):
+    path = tmp_path / "results.csv"
+    old = [f for f in rg.FIELDS if f != "tags"]
+    path.write_text(",".join(old) + "\n")
+    row = {k: 1 for k in rg.FIELDS}
+    rg.append_row(path, {**row, "run_id": "a", "tags": ""})  # nothing lost: written in the old layout
+    assert path.read_text().splitlines()[0] == ",".join(old)
+    with pytest.raises(ValueError, match="tags"):
+        rg.append_row(path, {**row, "run_id": "b", "tags": "lin"})
+
+
+def test_apply_protocol_overrides_only_known_keys():
+    cfg = load_config("configs/protocol_lr1e-4_do0.3.yaml")
+    out = rg.apply_protocol(load_config(None), {"train": {"lr": 1e-4, "max_epochs": 30}, "model": {"dropout": 0.3}})
+    assert (out["train"]["lr"], out["train"]["max_epochs"], out["model"]["dropout"]) == (1e-4, 30, 0.3)
+    assert (cfg["train"]["lr"], cfg["model"]["dropout"]) == (1e-4, 0.3)
+    with pytest.raises(KeyError):
+        rg.apply_protocol(load_config(None), {"train": {"lrr": 1}})
+    with pytest.raises(KeyError):
+        rg.apply_protocol(load_config(None), {"grid": {"seeds": [5]}})  # a protocol may not change the grid
+
+
+def test_protocol_and_final_grids():
+    from pathlib import Path
+    protos = sorted(Path("configs").glob("protocol_*.yaml"))
+    assert len(protos) == 4
+    settings = set()
+    for p in protos:
+        cfg = load_config(p)
+        settings.add((cfg["train"]["lr"], cfg["model"]["dropout"]))
+        assert (cfg["train"]["max_epochs"], cfg["train"]["patience"]) == (30, 5)
+        assert cfg["model"]["d_model"] == 64 and cfg["grid"]["seeds"] == [0]
+        specs = rg.build_specs(cfg)
+        assert {s.label for s in specs} == {"dlinear", "mamba_only", "transformer_only", "sage_wavelet_calibrated"}
+        assert len(specs) == 12  # 3 dev datasets x 4 models; ETTm1 (held out) is never used for selection
+        assert "ETTm1" not in {s.dataset for s in specs}
+    assert settings == {(5e-4, 0.1), (5e-4, 0.3), (1e-4, 0.1), (1e-4, 0.3)}
+    final = load_config("configs/final_small.yaml")
+    specs = rg.build_specs(final)
+    labels = {s.label for s in specs}
+    routers = ("wavelet_calibrated", "wavelet_prior", "learned_balanced", "random")
+    assert labels == {"dlinear", "mamba_only", "transformer_only", "transformer_only_lin",
+                      "sage_wavelet_calibrated"} | {f"sage_{r}_lin" for r in routers} | {f"sage_{r}_lin_pm" for r in routers}
+    assert {s.dataset for s in specs} == {"ETTh1", "ETTh2", "exchange_rate", "ETTm1"}
+    assert len(specs) == 4 * 3 * 13 == len({s.run_id for s in specs})
+
+
+def test_every_config_has_numeric_train_and_model_values():
+    # PyYAML reads "5e-4" (no decimal point) as a STRING; this guards every config against that
+    from pathlib import Path
+    for p in sorted(Path("configs").glob("*.yaml")):
+        cfg = load_config(p)
+        for section in ("train", "model"):
+            for k, v in cfg[section].items():
+                assert v is None or isinstance(v, (int, float)), f"{p.name}: {section}.{k} = {v!r}"
+
+
 def test_filter_terms_are_anded():
     specs = rg.build_specs(load_config("configs/midsem.yaml"))
     sel = rg.filter_specs(specs, "ETTh1,sage_learned,H96")
@@ -103,3 +175,16 @@ def test_run_one_and_resume(tmp_path):
     cfg["train"]["max_epochs"] = 2  # an "interrupted" run continues instead of restarting
     row2 = rg.run_one(spec, cfg, torch.device("cpu"), tmp_path, resume=True)
     assert row2["epochs_run"] == 2
+
+
+@needs_data
+def test_run_one_with_tags_roundtrips_through_checkpoint(tmp_path):
+    cfg = load_config("configs/tiny.yaml")
+    cfg["model"].update(d_model=16, d_ff=32, n_heads=2)
+    cfg["train"].update(max_epochs=1, max_train_batches=2)
+    spec = rg.RunSpec("ETTh1", "sage_ts", "learned_balanced", 96, 96, 0, ("lin", "pm"))
+    row = rg.run_one(spec, cfg, torch.device("cpu"), tmp_path, resume=False)
+    assert row["tags"] == "lin+pm" and row["run_id"] == "ETTh1_sage_learned_balanced_lin_pm_L96_H96_s0"
+    model, meta = load_run_model(tmp_path / "ckpt" / spec.run_id, "cpu")
+    assert meta["tags"] == ["lin", "pm"] and meta["train_cfg"]["max_epochs"] == 1
+    assert model.linear is not None and sum(p.numel() for p in model.parameters()) == row["params"]
