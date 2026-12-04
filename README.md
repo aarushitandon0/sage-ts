@@ -15,15 +15,18 @@ See `CLAUDE.md` for the scope and the hard rules the code follows.
 
 ## Status (read this first)
 
-- All code, tests and tooling are complete and tested (108 tests pass).
-- The full ETT grid (43 runs) has **not been run yet**. It is meant to run on a Kaggle GPU with
-  `scripts/kaggle_run.sh`. Nothing in this README reports final ETT numbers.
-- The demo app, the five figures in `results/figs/` and `app/assets/` currently come from **tiny
-  checkpoints** (d_model 64, 1 layer, 2 epochs, first 2000 rows of ETTh1/ETTm1). They prove the
-  pipeline works. Their forecasts and gate patterns are not meaningful. Re-export the assets and
-  regenerate the figures after the real grid finishes (commands below).
-- A long synthetic-experiment run was started locally, but no finished synthetic result table is
-  included here.
+- **What this is for (product view):** see [`docs/product.md`](docs/product.md): use cases, the
+  "why Mamba + Transformer" explanation, a product concept and a 60-second pitch.
+- **All results in one place:** [`docs/results.md`](docs/results.md) (synthetic spike experiment,
+  full-data CPU grid on ETTh1/ETTh2/Exchange with a DLinear baseline, NAB anomaly benchmark).
+- Code, tests and tooling are complete (`pytest`; see section 10 for the count).
+- Datasets: ETTh1, ETTh2, ETTm1, ETTm2, Weather, Exchange-rate, Electricity, Traffic, ILI (standard
+  long-term-forecasting splits) and the labelled NAB realKnownCause anomaly series.
+- The **full-size** GPU grids (`configs/midsem.yaml`, 43 runs; `configs/extended.yaml`, 120 runs) still
+  need a GPU (Kaggle or Colab, section 4). The numbers in `docs/results.md` come from a smaller model
+  (d_model 64) trained on the **full** data on CPU (`configs/cpu_full.yaml`). They are real, comparable
+  results, but they are not the final full-size numbers.
+- The demo app assets in `app/assets/` can be re-exported from the CPU-grid checkpoints (section 2).
 
 ## Demo app screenshots
 
@@ -53,14 +56,14 @@ py -3.11 -m venv .venv
 .venv\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python -m pip install -e .
-.venv\Scripts\python scripts/download_data.py      # ETTh1.csv and ETTm1.csv into data/raw/
+.venv\Scripts\python scripts/download_data.py --all   # all forecasting csvs (except the large electricity/traffic) + NAB
 ```
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt && pip install -e .
-python scripts/download_data.py
+python scripts/download_data.py --all          # add --include-large for electricity and traffic
 ```
 
 ### 2. Run the demo app (frontend and backend)
@@ -105,12 +108,33 @@ The app needs the files in `app/assets/`. They are created by:
 .venv\Scripts\python experiments/make_tables.py --csv results/tiny_grid/results.csv
 ```
 
-### 4. Full experiment on Kaggle (GPU)
+### 4. Experiment grids
 
-In a Kaggle notebook with Internet on and a GPU accelerator:
+**Full data on a CPU (what `docs/results.md` reports).** 21 runs: ETTh1, ETTh2, Exchange-rate at
+L = H = 96, seed 0, models DLinear, mamba_only, transformer_only and SAGE-TS with all four routers,
+d_model 64. It runs as 7 parallel shards, takes a few hours on a 12-core laptop, and can be resumed:
 
 ```bash
-!bash scripts/kaggle_run.sh          # clones the repo, installs, downloads data, runs the grid, writes tables
+bash scripts/run_cpu_grid.sh          # writes results/cpu_full/{results.csv,tables.md,tables.tex}
+```
+
+**Full-size grids on a GPU.** On Kaggle (Internet ON, GPU accelerator):
+
+```bash
+!bash scripts/kaggle_run.sh          # clones the repo, installs, downloads data, runs midsem.yaml, writes tables
+```
+
+On Google Colab, the easiest way is to open
+[`notebooks/colab_sage_ts.ipynb`](notebooks/colab_sage_ts.ipynb) in Colab (File -> Open notebook -> GitHub),
+choose a T4 GPU, and Run all. It installs, downloads the data, prints a time estimate, trains, and writes
+tables and figures to Google Drive. Or, with the shell script (results also go to Drive, so a disconnect
+loses nothing; rerun the cell to resume):
+
+```python
+from google.colab import drive; drive.mount('/content/drive')
+!git clone https://github.com/aarushitandon0/sage-ts.git /content/sagets
+!bash /content/sagets/scripts/colab_run.sh                                  # configs/midsem.yaml
+!CONFIG=configs/extended.yaml bash /content/sagets/scripts/colab_run.sh     # 5 datasets + DLinear, 120 runs
 ```
 
 or by hand, inside the repo:
@@ -144,6 +168,13 @@ Writes `heatmap.png`, `routing_fraction.png`, `forecast_examples.png`, `ablation
 .venv\Scripts\python experiments/synthetic_experiment.py --plot-only               # redo tables/figures
 .venv\Scripts\python scripts/make_burstiness_demo.py
 .venv\Scripts\python scripts/make_synthetic_examples.py
+```
+
+### 7. Anomaly benchmark (NAB, labelled)
+
+```powershell
+.venv\Scripts\python scripts/download_data.py --datasets nab
+.venv\Scripts\python experiments/anomaly_benchmark.py        # results/anomaly/{nab_results.csv,nab_summary.md,nab_examples.png}
 ```
 
 ---
@@ -290,6 +321,31 @@ A step is flagged when its per-step burstiness `b_t` exceeds a threshold. The de
 windows of that channel, each standardised like RevIN). The flag needs no labels and no model output.
 `anomaly_demo.png` and the app slider illustrate it and are a **qualitative demo, not a benchmark**.
 
+### 1.10 DLinear sanity baseline
+
+`dlinear` (Zeng et al., AAAI 2023) splits the lookback into a moving-average trend (kernel 25) and a
+remainder, applies one linear map L -> H to each and adds them. Weights are shared across channels and
+there is no RevIN, as in the paper. It has about 18.6k parameters at L = H = 96. It is the standard check
+that a deep model actually beats a linear one.
+
+### 1.11 Anomaly benchmark (NAB)
+
+`experiments/anomaly_benchmark.py` turns the qualitative anomaly flag into a measured result on the
+7 labelled **NAB realKnownCause** series (machine failure, AWS incidents, NYC taxi demand anomalies, ...).
+Three causal detectors share a trailing window of L = 96 steps:
+
+| detector | score at time t |
+|---|---|
+| `wavelet` (ours) | per-step Haar burstiness of the last step of the RevIN-standardised trailing window (the router's score) |
+| `zscore` | abs(x_t - mean) / std over the previous L - 1 steps |
+| `diff_mad` | abs(x_t - x_{t-1}) / median absolute first difference over the previous L - 1 steps |
+
+The threshold is a percentile (main 99.5; sweep 99, 99.5, 99.9) of the scores in NAB's probationary
+period (first 15%). That period is used for calibration only and never scored. Crossings within 96
+steps form one alarm event. A labelled window is detected if any alarm step falls inside it, and an
+event is a true positive if any of its steps does. Reported: window recall, event precision, event F1,
+false-alarm events per 1000 steps, and threshold-free per-step PR-AUC.
+
 ---
 
 ## 2. Data
@@ -315,6 +371,27 @@ For L = H = 96:
 
 `python scripts/count_windows.py` prints these. `max_rows` (used only by `configs/tiny.yaml` and
 `tiny_grid.yaml`) keeps the first N rows and splits them 12:4:4, for smoke tests only.
+
+### 2.1b Other forecasting datasets
+
+All datasets are read by the same registry and dataset class (`sage/data/ett.py`, `DATASETS`), use a
+train-only `StandardScaler`, and follow the standard splits of the long-term forecasting literature:
+ETTh2/ETTm2 use the ETT month borders above, and all others use the Autoformer 7:1:2 split
+(`train [0, 0.7n)`, `val [0.7n - L, 0.8n)`, `test [0.8n - L, n)`, rounding as in the original loaders).
+The window counts match the published ones (checked by `tests/test_datasets.py`).
+
+| dataset | rows | channels | step | train / val / test windows (L = H = 96) | source |
+|---|---|---|---|---|---|
+| ETTh1, ETTh2 | 17,420 | 7 | 1 h | 8449 / 2785 / 2785 | ETDataset (GitHub) |
+| ETTm1, ETTm2 | 69,680 | 7 | 15 min | 34369 / 11425 / 11425 | ETDataset (GitHub) |
+| weather | 52,696 | 21 | 10 min | 36696 / 5175 / 10444 | Autoformer release, HF mirror AutonLab/Timeseries-PILE |
+| exchange_rate | 7,588 | 8 | 1 day | 5120 / 665 / 1422 | same |
+| electricity | 26,304 | 321 | 1 h | (large, GPU only) | same |
+| traffic | 17,544 | 862 | 1 h | (large, GPU only) | same |
+| national_illness | 966 | 7 | 1 week | use L = 36, H = 24 | same |
+
+NAB: 7 univariate realKnownCause series with the official `combined_windows.json` labels,
+downloaded into `data/raw/nab/`.
 
 ### 2.2 Synthetic spike tasks
 
@@ -499,7 +576,12 @@ Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `
 
 | path | purpose |
 |---|---|
-| `sage/data/ett.py` | ETT datasets, train-only scaler, `get_loaders` |
+| `sage/data/ett.py` | dataset registry (ETT, Weather, Exchange, ...), standard splits, train-only scaler, `get_loaders` |
+| `sage/data/nab.py` | NAB loader: series + per-step label mask from the official windows |
+| `sage/models/dlinear.py` | DLinear baseline |
+| `sage/utils/anomaly.py` | causal anomaly detectors and event-level metrics |
+| `experiments/anomaly_benchmark.py` | NAB benchmark, summary table and figure |
+| `docs/product.md`, `docs/results.md` | product framing; consolidated results |
 | `sage/data/synthetic.py` | Task A and Task B generators, series-level split, masks, echo-only helper |
 | `sage/models/revin.py`, `patching.py`, `layers.py` | RevIN, patching, shared blocks, parameter count |
 | `sage/models/wavelet.py` | causal Haar details, per-step and per-patch burstiness |

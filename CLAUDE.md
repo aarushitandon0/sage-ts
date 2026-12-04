@@ -13,6 +13,15 @@ Mid-sem scope (do NOT build more than this unless asked):
   {length_based, wavelet_only, learned, random}
 - Figures + small demo app
 
+Extended scope (requested by the user on 2026-12-05, "complete the project"):
+- More forecasting datasets via the registry in sage/data/ett.py (ETTh2, ETTm2, weather,
+  exchange_rate, electricity, traffic, national_illness; standard splits)
+- DLinear sanity baseline (sage/models/dlinear.py)
+- Labelled anomaly benchmark on NAB realKnownCause (experiments/anomaly_benchmark.py)
+- CPU full-data grid (configs/cpu_full.yaml, scripts/run_cpu_grid.sh), GPU grids
+  (configs/midsem.yaml, configs/extended.yaml via scripts/kaggle_run.sh / colab_run.sh)
+- Product framing in docs/product.md, consolidated results in docs/results.md
+
 Hard rules:
 1. Never fit scalers on val/test. Never let horizon values reach the burstiness
    module or the model input (no leakage).
