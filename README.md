@@ -102,7 +102,7 @@ The app needs the files in `app/assets/`. They are created by:
 ### 3. Reproduce the CPU checks
 
 ```powershell
-.venv\Scripts\python -m pytest -q                                                   # 108 tests (about 25 min on a slow CPU)
+.venv\Scripts\python -m pytest -q                                                   # 140 tests (about 4 min on a 12-core CPU)
 .venv\Scripts\python experiments/train.py --config configs/tiny.yaml --dataset ETTh1 --model mamba   # tiny end-to-end run
 .venv\Scripts\python experiments/run_grid.py --config configs/tiny_grid.yaml --results-dir results/tiny_grid --device cpu
 .venv\Scripts\python experiments/make_tables.py --csv results/tiny_grid/results.csv
@@ -599,7 +599,7 @@ Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `
 | `experiments/synthetic_experiment.py` | synthetic spike experiment |
 | `app/` | Streamlit demo |
 | `scripts/` | data download, Kaggle runner, asset export, demo figures, window counts |
-| `tests/` | 108 tests |
+| `tests/` | 140 tests |
 | `docs/demo_script.md` | 6-step presentation script |
 | `ss/` | app screenshots used in this README |
 
@@ -610,7 +610,7 @@ Outputs (git-ignored): `results/results.csv`, `results/ckpt/<run_id>/{best.pt,la
 
 ## 10. Tests
 
-`pytest` runs 108 tests covering the wavelet filters and causality, RevIN, patching, data borders and
+`pytest` runs 140 tests covering the wavelet filters and causality, RevIN, patching, data borders and
 scaler, synthetic generators, metrics, baselines, SAGE-TS routers and gradients, the trainer and resume,
 the grid (expansion to 43 runs, filter, csv append and skip, real `run_one` plus resume), the table
 renderer (bold placement, mean +/- std), the analysis helpers, all five figures at 300 dpi, the demo core
