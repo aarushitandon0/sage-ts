@@ -69,7 +69,9 @@ This is the key difference from earlier hybrid models, which split by *position*
    detector. On the labelled NAB benchmark it gives the best event F1 and the fewest false alarms of
    the three detectors tested (`results/anomaly/nab_summary.md`).
 2. **An explanation.** The gate strip shows, per patch, "this region was treated as a burst".
-   An operator can see *why* the forecast changed.
+   An operator can see *why* the forecast changed. This holds for the wavelet router, whose gate
+   tracks burstiness (correlation +0.85 to +0.98 on real data), and the demo app uses that router.
+   The free learned router does not yet produce a meaningful gate (`docs/results.md`, section 3).
 3. **One model, two jobs.** Forecasting and alerting share the same input pipeline and the same score,
    which makes them simpler to deploy than two separate systems.
 
@@ -135,13 +137,17 @@ monitoring tools.
 
 ### Questions to expect, with honest answers
 
-- **"Is it more accurate than PatchTST/DLinear?"** Answer with the numbers in `docs/results.md`.
-  On standard benchmarks, which are mostly calm, all patch models land close together and DLinear is
-  hard to beat. The advantage of SAGE-TS should show up on bursty data and in the spike-window error,
-  not in the average error over mostly calm test sets. Say that directly; examiners respect it.
+- **"Is it more accurate than PatchTST/DLinear?"** Not reliably, and say so. With one seed and a
+  small model, a SAGE-TS variant is best on ETTh1 (0.375) and ETTh2 (0.294), but only 0.001 to 0.003
+  ahead of the Transformer-only baseline, which is within seed noise. DLinear wins on Exchange-rate.
+  The research contribution is the benchmark, the routing analysis and the anomaly alarm, not a new
+  accuracy record.
+- **"Does the router learn what you intended?"** The wavelet router does. The free learned router
+  does not: it collapses onto Mamba or even inverts the mapping, on synthetic and real data alike.
+  That is a finding, and it motivates the next step (anchoring the learned gate to the wavelet prior).
 - **"Isn't it just a bigger model?"** It has about twice the parameters of one expert. The `random`
   router control has the same size, so if `learned` beats `random`, the gain comes from routing, not
-  from size.
+  from size. Currently they are within 0.01 of each other, so no routing gain is shown yet.
 - **"Why wavelets?"** They are cheap and causal, need no training, and measure local change at several
   time scales at once, which is the definition of a burst.
 - **"Can the alarm replace a real anomaly detector?"** It is a strong label-free baseline, not a
@@ -152,9 +158,9 @@ monitoring tools.
 
 ## 7. What would make the product claim stronger (future work)
 
-1. Run `configs/extended.yaml` on a GPU (Kaggle/Colab) for full-size, two-seed numbers on 5 datasets.
-2. Report **spike-window MSE** on the real datasets too (the metric already exists for synthetic data;
-   define spikes as the test steps above the train 99th percentile burstiness).
+1. Seeds 1 and 2 (`configs/cpu_full_seeds12.yaml`) and then the full-size grids on Colab.
+2. Fix the learned router (anchor it to the wavelet prior or use a load-balancing loss) and calibrate
+   the wavelet router's threshold on train data. See `docs/results.md`, section 6.
 3. Add a **model-based alarm**: forecast residual × burstiness. The forecaster may then catch slow
    failures that the score alone misses.
 4. A parameter-matched comparison (SAGE-TS at d_model 96 against single experts at d_model 128).

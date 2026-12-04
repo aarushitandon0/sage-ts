@@ -17,16 +17,21 @@ See `CLAUDE.md` for the scope and the hard rules the code follows.
 
 - **What this is for (product view):** see [`docs/product.md`](docs/product.md): use cases, the
   "why Mamba + Transformer" explanation, a product concept and a 60-second pitch.
-- **All results in one place:** [`docs/results.md`](docs/results.md) (synthetic spike experiment,
-  full-data CPU grid on ETTh1/ETTh2/Exchange with a DLinear baseline, NAB anomaly benchmark).
+- **All results in one place:** [`docs/results.md`](docs/results.md): full-data grid on ETTh1/ETTh2/Exchange
+  (7 models, trained on a Colab T4), burst-stratified evaluation, router diagnostics, the synthetic
+  spike experiment (3 seeds) and the NAB anomaly benchmark.
+- **Headline:** SAGE-TS is competitive but not reliably better than the Transformer-only baseline
+  (single seed, small model). The learned router collapses or inverts the intended routing, while the
+  wavelet router routes by burstiness as designed. The burstiness score is a good label-free anomaly
+  alarm (NAB: best F1, about 30% fewer false alarms than a rolling z-score).
 - Code, tests and tooling are complete (`pytest`; see section 10 for the count).
 - Datasets: ETTh1, ETTh2, ETTm1, ETTm2, Weather, Exchange-rate, Electricity, Traffic, ILI (standard
   long-term-forecasting splits) and the labelled NAB realKnownCause anomaly series.
-- The **full-size** GPU grids (`configs/midsem.yaml`, 43 runs; `configs/extended.yaml`, 120 runs) still
-  need a GPU (Kaggle or Colab, section 4). The numbers in `docs/results.md` come from a smaller model
-  (d_model 64) trained on the **full** data on CPU (`configs/cpu_full.yaml`). They are real, comparable
-  results, but they are not the final full-size numbers.
-- The demo app assets in `app/assets/` can be re-exported from the CPU-grid checkpoints (section 2).
+- Training happens on Colab ([`notebooks/colab_sage_ts.ipynb`](notebooks/colab_sage_ts.ipynb)). The
+  current numbers use the small `configs/cpu_full.yaml` model with seed 0. Next: seeds 1 and 2
+  (`configs/cpu_full_seeds12.yaml`), then the full-size `configs/midsem.yaml`.
+- The demo app assets in `app/assets/` come from the real ETTh1 checkpoints (SAGE-TS wavelet-only router,
+  test MSE 0.375). The screenshots below are older and were taken with the tiny smoke-test checkpoint.
 
 ## Demo app screenshots
 
@@ -102,7 +107,7 @@ The app needs the files in `app/assets/`. They are created by:
 ### 3. Reproduce the CPU checks
 
 ```powershell
-.venv\Scripts\python -m pytest -q                                                   # 140 tests (about 4 min on a 12-core CPU)
+.venv\Scripts\python -m pytest -q                                                   # 143 tests (about 3 min on a 12-core CPU)
 .venv\Scripts\python experiments/train.py --config configs/tiny.yaml --dataset ETTh1 --model mamba   # tiny end-to-end run
 .venv\Scripts\python experiments/run_grid.py --config configs/tiny_grid.yaml --results-dir results/tiny_grid --device cpu
 .venv\Scripts\python experiments/make_tables.py --csv results/tiny_grid/results.csv
@@ -170,7 +175,18 @@ Writes `heatmap.png`, `routing_fraction.png`, `forecast_examples.png`, `ablation
 .venv\Scripts\python scripts/make_synthetic_examples.py
 ```
 
-### 7. Anomaly benchmark (NAB, labelled)
+### 7. Burst-stratified evaluation and router diagnostics (inference only)
+
+```powershell
+.venv\Scripts\python experiments/burst_analysis.py --results-dir results/colab/cpu_full --device cpu
+```
+
+Splits the test windows by input burstiness (threshold = train 90th percentile), reports MSE on bursty
+and calm windows per model, and for SAGE-TS the share of patches routed to the Transformer and the
+correlation between gate and burstiness. Writes `analysis/burst_analysis.md`, `burst_eval.csv`,
+`router_diag.csv` and `burst_mse.png`.
+
+### 8. Anomaly benchmark (NAB, labelled)
 
 ```powershell
 .venv\Scripts\python scripts/download_data.py --datasets nab
@@ -581,6 +597,8 @@ Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `
 | `sage/models/dlinear.py` | DLinear baseline |
 | `sage/utils/anomaly.py` | causal anomaly detectors and event-level metrics |
 | `experiments/anomaly_benchmark.py` | NAB benchmark, summary table and figure |
+| `experiments/burst_analysis.py` | burst-stratified test error and router diagnostics for a finished grid |
+| `notebooks/colab_sage_ts.ipynb` | Colab notebook: install, data, grid, tables, figures, analysis on Drive |
 | `docs/product.md`, `docs/results.md` | product framing; consolidated results |
 | `sage/data/synthetic.py` | Task A and Task B generators, series-level split, masks, echo-only helper |
 | `sage/models/revin.py`, `patching.py`, `layers.py` | RevIN, patching, shared blocks, parameter count |
@@ -599,7 +617,7 @@ Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `
 | `experiments/synthetic_experiment.py` | synthetic spike experiment |
 | `app/` | Streamlit demo |
 | `scripts/` | data download, Kaggle runner, asset export, demo figures, window counts |
-| `tests/` | 140 tests |
+| `tests/` | 143 tests |
 | `docs/demo_script.md` | 6-step presentation script |
 | `ss/` | app screenshots used in this README |
 
@@ -610,7 +628,7 @@ Outputs (git-ignored): `results/results.csv`, `results/ckpt/<run_id>/{best.pt,la
 
 ## 10. Tests
 
-`pytest` runs 140 tests covering the wavelet filters and causality, RevIN, patching, data borders and
+`pytest` runs 143 tests covering the wavelet filters and causality, RevIN, patching, data borders and
 scaler, synthetic generators, metrics, baselines, SAGE-TS routers and gradients, the trainer and resume,
 the grid (expansion to 43 runs, filter, csv append and skip, real `run_one` plus resume), the table
 renderer (bold placement, mean +/- std), the analysis helpers, all five figures at 300 dpi, the demo core
