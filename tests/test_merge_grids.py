@@ -61,3 +61,16 @@ def test_merge_refuses_nonempty_output(tmp_path):
     (out / "something").write_text("keep me")
     with pytest.raises(FileExistsError):
         mg.merge_grids([a], out)
+
+
+def test_merge_groups_by_tags_and_reads_old_csv_without_tags(tmp_path):
+    a = _grid(tmp_path, "a", ["run_s0"], params=10)  # old layout: no tags column
+    b = tmp_path / "b"
+    for r, tags, n in [("pm_s1", "lin+pm", 5), ("lin_s1", "lin", 12)]:
+        (b / "ckpt" / r).mkdir(parents=True)
+        (b / "ckpt" / r / "best.pt").write_bytes(b"x")
+    pd.DataFrame([dict(run_id=r, dataset="ETTh1", model="sage_ts", router="learned", L=96, H=96, seed=1,
+                       mse=0.4, mae=0.4, params=n, tags=t) for r, t, n in
+                  [("pm_s1", "lin+pm", 5), ("lin_s1", "lin", 12)]]).to_csv(b / "results.csv", index=False)
+    df = mg.merge_grids([a, b], tmp_path / "merged")  # three sizes, three different tag groups: no error
+    assert len(df) == 3 and list(df["tags"].fillna("")) == ["", "lin+pm", "lin"]

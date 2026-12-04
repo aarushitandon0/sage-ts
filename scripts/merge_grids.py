@@ -7,8 +7,8 @@ run's checkpoint directory. Nothing is retrained and no metric is changed.
 Safety checks (the merge refuses rather than guessing):
     * no run_id may appear twice;
     * every run must have ``ckpt/<run_id>/best.pt``;
-    * runs of the same (dataset, model, router, L, H) must have the same parameter count, i.e. the
-      grids used the same model size;
+    * runs of the same (dataset, model, router, tags, L, H) must have the same parameter count, i.e.
+      the grids used the same model size;
     * the output directory must be new or empty.
 
 Usage:
@@ -58,7 +58,8 @@ def merge_grids(inputs: list[str | Path], out: str | Path) -> pd.DataFrame:
         if not (Path(row.src_dir) / "ckpt" / row.run_id / "best.pt").is_file():
             raise FileNotFoundError(f"missing checkpoint for {row.run_id} in {row.src_dir}")
     if "params" in df.columns:
-        key = df[KEY].astype(str).agg("|".join, axis=1)
+        cols = KEY + (["tags"] if "tags" in df.columns else [])  # tagged variants (e.g. pm) differ in size by design
+        key = df[cols].fillna("").astype(str).agg("|".join, axis=1)
         n_params = df.groupby(key)["params"].nunique()
         bad = n_params[n_params > 1].index.tolist()
         if bad:

@@ -30,17 +30,14 @@ from sage.data.ett import ETTDataset
 from sage.models.wavelet import burstiness_per_step
 from sage.utils.analysis import forecast, patch_edges, sage_aux, step_burstiness, train_threshold
 from sage.utils.checkpoint import load_run_model
+from sage.utils.labels import (BASE_NAMES, BASE_ORDER, color_of, display_name, frame_labels, hatch_of,
+                               label_from_meta, order_labels)
 from sage.utils.plotting import ACCENT, GRID, INK, INK_2, MODEL_COLORS, SERIES_BLUE, apply_style, plt, save
 from sage.utils.seed import resolve_device
 
 DPI = 300
-NAMES = {
-    "dlinear": "DLinear", "mamba_only": "Mamba-only", "transformer_only": "Transformer-only",
-    "sage_learned": "SAGE-TS (learned)", "sage_wavelet_only": "SAGE-TS (wavelet-only)",
-    "sage_length_based": "SAGE-TS (length-based)", "sage_random": "SAGE-TS (random)",
-    "sage_wavelet_calibrated": "SAGE-TS (wavelet, calibrated)", "sage_wavelet_prior": "SAGE-TS (wavelet prior)",
-}
-ORDER = list(NAMES)
+NAMES = BASE_NAMES  # every base label (tagged variants: sage.utils.labels.display_name)
+ORDER = BASE_ORDER
 
 
 def style() -> None:
@@ -53,8 +50,8 @@ def style() -> None:
 
 
 def label_of(meta: dict) -> str:
-    """``mamba_only`` / ``transformer_only`` / ``sage_<router>`` from run metadata."""
-    return f"sage_{meta['router']}" if meta["model"] == "sage_ts" else meta["model"]
+    """``mamba_only`` / ``transformer_only`` / ``sage_<router>[_<tags>]`` from run metadata."""
+    return label_from_meta(meta)
 
 
 def test_data(meta: dict) -> np.ndarray:
@@ -170,7 +167,7 @@ def fig_forecasts(models: dict[str, tuple], meta_ref: dict, dev, channel: int, o
         ax.plot(np.arange(-show, 0), x[k, -show:, channel], color=INK_2, lw=1.2, alpha=0.7)
         ax.plot(np.arange(H), y[k, :, channel], color=INK, lw=2.0, label="truth")
         for lab, p in preds.items():
-            ax.plot(np.arange(H), p[k, :, channel], color=MODEL_COLORS[lab], lw=1.6, label=NAMES[lab])
+            ax.plot(np.arange(H), p[k, :, channel], color=color_of(lab), lw=1.6, label=display_name(lab))
         ax.axvline(0, color=GRID, lw=1)
         ax.set_title(f"window {idx[k]} (burstiness {window_scores(data[:, channel], L, H)[idx[k]]:.0f})")
         ax.set_xlabel("steps from forecast start")
@@ -184,10 +181,10 @@ def fig_ablation(csv_path: Path, out: Path) -> None:
     """Test MSE per model variant per dataset (mean over seeds, error bar = std), one panel per horizon (L=96)."""
     df = pd.read_csv(csv_path)
     df["router"] = df["router"].fillna("")
-    df["label"] = np.where(df["model"] == "sage_ts", "sage_" + df["router"], df["model"])
+    df["label"] = frame_labels(df)
     df = df[df["L"] == 96]
     Hs, datasets = sorted(df["H"].unique()), sorted(df["dataset"].unique())
-    labels = [l for l in ORDER if l in set(df["label"])]
+    labels = order_labels(df["label"])
     fig, axes = plt.subplots(1, len(Hs), figsize=(6.5 * len(Hs), 5), sharey=True, constrained_layout=True, squeeze=False)
     w = 0.8 / len(labels)
     for ax, H in zip(axes[0], Hs):
@@ -195,7 +192,7 @@ def fig_ablation(csv_path: Path, out: Path) -> None:
             g = df[(df["H"] == H) & (df["label"] == lab)].groupby("dataset")["mse"]
             mean, std = g.mean().reindex(datasets), g.std().reindex(datasets).fillna(0)
             ax.bar(np.arange(len(datasets)) + (k - (len(labels) - 1) / 2) * w, mean, w * 0.92,
-                   yerr=std, capsize=3, color=MODEL_COLORS[lab], label=NAMES[lab], edgecolor=INK_2, lw=0.6)
+                   yerr=std, capsize=3, color=color_of(lab), hatch=hatch_of(lab), label=display_name(lab), edgecolor=INK_2, lw=0.6)
         ax.set_xticks(np.arange(len(datasets)), datasets)
         ax.set_title(f"horizon H = {H}")
         ax.set_xlabel("dataset")
@@ -228,7 +225,7 @@ def fig_anomaly(model, meta, dev, channel: int, n_windows: int, quantile: float,
     a1.set_ylabel(f"channel {channel} (normalised)")
     a1.set_title("QUALITATIVE DEMO of the built-in anomaly flag, not a benchmark (no anomaly labels)")
     a1.legend(loc="upper right")
-    a2.plot(t_f, resid, color=MODEL_COLORS[label_of(meta)], lw=1.2)
+    a2.plot(t_f, resid, color=color_of(label_of(meta)), lw=1.2)
     a2.axhline(0, color=GRID, lw=1)
     ff = flag[t_f]
     a2.scatter(t_f[ff], resid[ff], s=30, color=ACCENT, zorder=3, label="flagged step")

@@ -16,21 +16,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from sage.utils.labels import BASE_NAMES, BASE_ORDER, display_name, frame_labels, order_labels
+
 MAIN_L = 96
-ORDER = ["dlinear", "mamba_only", "transformer_only", "sage_learned", "sage_wavelet_only", "sage_length_based", "sage_random", "sage_wavelet_calibrated", "sage_wavelet_prior"]
-NAMES = {
-    "dlinear": "DLinear", "mamba_only": "Mamba-only", "transformer_only": "Transformer-only", "sage_learned": "SAGE-TS (learned)",
-    "sage_wavelet_only": "SAGE-TS (wavelet-only)", "sage_length_based": "SAGE-TS (length-based)",
-    "sage_random": "SAGE-TS (random)", "sage_wavelet_calibrated": "SAGE-TS (wavelet, calibrated)",
-    "sage_wavelet_prior": "SAGE-TS (wavelet prior + learned)",
-}
+ORDER = BASE_ORDER  # base labels; tagged variants follow their base (sage.utils.labels.order_labels)
+NAMES = BASE_NAMES
 
 
 def load_results(csv_path: str | Path) -> pd.DataFrame:
-    """Read results.csv and add a ``label`` column (``mamba_only``, ``sage_learned``, ...)."""
+    """Read results.csv and add a ``label`` column (``mamba_only``, ``sage_learned``, ``sage_wavelet_prior_lin``, ...)."""
     df = pd.read_csv(csv_path)
     df["router"] = df["router"].fillna("")
-    df["label"] = np.where(df["model"] == "sage_ts", "sage_" + df["router"], df["model"])
+    df["label"] = frame_labels(df)
     return df
 
 
@@ -64,7 +61,7 @@ def build_table(agg: pd.DataFrame, L_sel) -> tuple[list[str], list[list[str]], l
     sub = agg[agg["L"].map(L_sel)]
     groups = sorted({(d, L, H) for d, L, H in zip(sub["dataset"], sub["L"], sub["H"])},
                     key=lambda t: (t[0], t[1], t[2]))
-    labels = [l for l in ORDER if l in set(sub["label"])] + sorted(set(sub["label"]) - set(ORDER))
+    labels = order_labels(sub["label"])
     if not groups:
         return [], [], [], []
     lookup = {(r.dataset, r.L, r.H, r.label): r for r in sub.itertuples()}
@@ -75,7 +72,7 @@ def build_table(agg: pd.DataFrame, L_sel) -> tuple[list[str], list[list[str]], l
         best[(g, m)] = min(vals.values()) if vals else None
     md, tx = [], []
     for l in labels:
-        rm, rt = [NAMES.get(l, l)], [NAMES.get(l, l)]
+        rm, rt = [display_name(l)], [display_name(l)]
         for g, m in cols:
             r = lookup.get((*g, l))
             if r is None:

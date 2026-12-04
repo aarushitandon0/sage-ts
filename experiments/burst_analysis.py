@@ -34,16 +34,10 @@ import torch
 from sage.data.ett import ForecastDataset
 from sage.models.wavelet import burstiness_per_step
 from sage.utils.checkpoint import load_run_model
-from sage.utils.plotting import INK_2, MODEL_COLORS, apply_style, plt, save
+from sage.utils.labels import color_of, hatch_of, label_from_meta, order_labels, short_name
+from sage.utils.plotting import INK_2, apply_style, plt, save
 from sage.utils.seed import resolve_device
 
-LABEL_ORDER = ["dlinear", "mamba_only", "transformer_only", "sage_learned", "sage_wavelet_only",
-               "sage_length_based", "sage_random", "sage_wavelet_calibrated",
-               "sage_wavelet_prior"]
-SHORT = {"dlinear": "DLinear", "mamba_only": "Mamba", "transformer_only": "Transformer",
-         "sage_learned": "SAGE learned", "sage_wavelet_only": "SAGE wavelet", "sage_length_based": "SAGE length",
-         "sage_random": "SAGE random", "sage_wavelet_calibrated": "SAGE calibrated",
-         "sage_wavelet_prior": "SAGE prior"}
 
 
 def window_burstiness(x: torch.Tensor, eps: float = 1e-5) -> torch.Tensor:
@@ -111,8 +105,8 @@ def gate_diagnostics(aux: dict) -> list[dict]:
 
 
 def label_of(meta: dict) -> str:
-    """Table label (``mamba_only``, ``sage_learned``, ...)."""
-    return f"sage_{meta['router']}" if meta["model"] == "sage_ts" else meta["model"]
+    """Table label (``mamba_only``, ``sage_learned``, ``sage_wavelet_prior_lin``, ...)."""
+    return label_from_meta(meta)
 
 
 def analyse(results_dir: Path, quantile: float, device: torch.device) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -145,7 +139,7 @@ def analyse(results_dir: Path, quantile: float, device: torch.device) -> tuple[p
 
 def _order(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    df["_o"] = df["label"].map({l: i for i, l in enumerate(LABEL_ORDER)}).fillna(99)
+    df["_o"] = df["label"].map({l: i for i, l in enumerate(order_labels(df["label"]))})
     return df.sort_values(["dataset", "H", "_o"]).drop(columns="_o")
 
 
@@ -186,11 +180,13 @@ def plot(ev: pd.DataFrame, out: Path) -> Path:
     fig, axes = plt.subplots(1, len(groups), figsize=(4.2 * len(groups), 4.2), squeeze=False, layout="constrained")
     for ax, ((d, H), g) in zip(axes[0], groups):
         x = np.arange(len(g))
-        ax.bar(x - 0.2, g["mse_calm"], 0.38, color=[MODEL_COLORS.get(l, INK_2) for l in g["label"]], alpha=0.45,
+        ax.bar(x - 0.2, g["mse_calm"], 0.38, color=[color_of(l) for l in g["label"]], alpha=0.45,
                label="calm windows")
-        ax.bar(x + 0.2, g["mse_bursty"], 0.38, color=[MODEL_COLORS.get(l, INK_2) for l in g["label"]],
-               label="bursty windows", edgecolor=INK_2, lw=0.6)
-        ax.set_xticks(x, [SHORT.get(l, l) for l in g["label"]], fontsize=7, rotation=45, ha="right")
+        bars = ax.bar(x + 0.2, g["mse_bursty"], 0.38, color=[color_of(l) for l in g["label"]],
+                      label="bursty windows", edgecolor=INK_2, lw=0.6)
+        for bar, l in zip(bars, g["label"]):  # per-bar hatch: tagged variants (+lin, pm)
+            bar.set_hatch(hatch_of(l))
+        ax.set_xticks(x, [short_name(l) for l in g["label"]], fontsize=7, rotation=45, ha="right")
         ax.set_title(f"{d}, H = {H}")
     axes[0][0].set_ylabel("test MSE (normalised); light = calm, dark = bursty")
     fig.suptitle("Error on calm vs bursty test windows (split by input burstiness)")
