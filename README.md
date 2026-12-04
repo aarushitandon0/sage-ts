@@ -107,7 +107,7 @@ The app needs the files in `app/assets/`. They are created by:
 ### 3. Reproduce the CPU checks
 
 ```powershell
-.venv\Scripts\python -m pytest -q                                                   # 143 tests (about 3 min on a 12-core CPU)
+.venv\Scripts\python -m pytest -q                                                   # 154 tests (about 3 to 6 min on a 12-core CPU)
 .venv\Scripts\python experiments/train.py --config configs/tiny.yaml --dataset ETTh1 --model mamba   # tiny end-to-end run
 .venv\Scripts\python experiments/run_grid.py --config configs/tiny_grid.yaml --results-dir results/tiny_grid --device cpu
 .venv\Scripts\python experiments/make_tables.py --csv results/tiny_grid/results.csv
@@ -301,6 +301,15 @@ by the project rules. `mamba-ssm` is deliberately not used.
 | `wavelet_only` | `sigmoid( a * ( log(1 + b_i) - c ) )` with `a` init 2.0, `c` init `log(1 + 3)` | 2 scalars shared by layers |
 | `length_based` | fixed: `g = 1` on the last `ceil(N/3)` patches, `g = 0` on older patches | none |
 | `random` | `g ~ Bernoulli(0.5)` per (series, patch); fresh draws in training, a fixed seeded draw in eval | none |
+| `wavelet_calibrated` | as `wavelet_only`, but `c` is initialised to the median `log(1 + b_i)` of the **train** split (about 1.6 to 1.8 on ETTh1/ETTh2/Exchange instead of 1.39), so routing starts near 50/50 | 2 scalars |
+| `wavelet_prior` | `sigmoid( a * ( log(1 + b_i) - c ) + MLP_l([ log(1 + b_i), xn_i ]) )` with calibrated `c` and the MLP's output layer zero-initialised: starts exactly at the calibrated wavelet rule and learns a per-layer correction | 2 scalars + per-layer MLP |
+
+The two last routers were added after the first real-data grid showed that the free `learned` router
+collapses onto Mamba or inverts the mapping, and that `wavelet_only` (centre tuned on synthetic data)
+sends 76 to 96% of real patches to the Transformer (`docs/results.md`, section 3). Calibration runs in
+`run_grid.py` and `train.py` through `calibrate_model` before training. It uses evenly spaced train
+windows (lookback only, no RNG consumed), and the calibrated `c` is stored in the checkpoint and in
+`meta.json` (`router_c`).
 
 `length_based` is a fixed rule that only **approximates** a length-driven split (recent patches to
 attention, older patches to Mamba). It is not an exact reproduction of any published length-routed model.
@@ -617,7 +626,7 @@ Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `
 | `experiments/synthetic_experiment.py` | synthetic spike experiment |
 | `app/` | Streamlit demo |
 | `scripts/` | data download, Kaggle runner, asset export, demo figures, window counts |
-| `tests/` | 143 tests |
+| `tests/` | 154 tests |
 | `docs/demo_script.md` | 6-step presentation script |
 | `ss/` | app screenshots used in this README |
 
@@ -628,7 +637,7 @@ Outputs (git-ignored): `results/results.csv`, `results/ckpt/<run_id>/{best.pt,la
 
 ## 10. Tests
 
-`pytest` runs 143 tests covering the wavelet filters and causality, RevIN, patching, data borders and
+`pytest` runs 154 tests covering the wavelet filters and causality, RevIN, patching, data borders and
 scaler, synthetic generators, metrics, baselines, SAGE-TS routers and gradients, the trainer and resume,
 the grid (expansion to 43 runs, filter, csv append and skip, real `run_one` plus resume), the table
 renderer (bold placement, mean +/- std), the analysis helpers, all five figures at 300 dpi, the demo core

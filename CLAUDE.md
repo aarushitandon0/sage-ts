@@ -21,6 +21,9 @@ Extended scope (requested by the user on 2026-12-05, "complete the project"):
 - CPU full-data grid (configs/cpu_full.yaml, scripts/run_cpu_grid.sh), GPU grids
   (configs/midsem.yaml, configs/extended.yaml via scripts/kaggle_run.sh / colab_run.sh)
 - Product framing in docs/product.md, consolidated results in docs/results.md
+- Router fixes approved by the user on 2026-12-05: `wavelet_calibrated` and `wavelet_prior`
+  (sage/models/sage_ts.py; configs/router_fix.yaml). Training happens on Colab only, never locally.
+- Session handoff: docs/HANDOFF.md (read it first).
 
 Hard rules:
 1. Never fit scalers on val/test. Never let horizon values reach the burstiness

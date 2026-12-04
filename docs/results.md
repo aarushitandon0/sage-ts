@@ -184,7 +184,7 @@ Next experiments, in order of value:
 | # | Experiment | Why | Needs a design change? |
 |---|---|---|---|
 | 1 | Seeds 1 and 2 of the same grid (`configs/cpu_full_seeds12.yaml`) | turns single-seed gaps into mean ± std, which says whether any gap is real | no |
-| 2 | Calibrate the wavelet-only centre `c` on the train split (for example the median patch score) | makes the routing split close to 50/50 on real data instead of 80 to 95% Transformer | yes, ask first |
-| 3 | Anchor the learned router to the wavelet prior: `g = sigmoid(a(log(1+b) - c) + MLP(...))`, or replace the entropy term with a load-balancing loss | addresses the collapse/inversion in section 3 | yes, ask first |
+| 2 | **Implemented (approved 2026-12-05), not yet trained:** router `wavelet_calibrated` (centre `c` = train median, about 1.6 to 1.8 against the hard-coded 1.39) | makes the routing split close to 50/50 on real data instead of 76 to 96% Transformer | done; run `configs/router_fix.yaml` |
+| 3 | **Implemented, not yet trained:** router `wavelet_prior`: `g = sigmoid(a(log(1+b) - c) + MLP(...))`, calibrated `c`, zero-initialised MLP output | addresses the collapse/inversion in section 3; if it still collapses, try a load-balancing loss next | done; same run |
 | 4 | Full-size `configs/midsem.yaml` (d_model 128, 2 seeds, H = 96 and 192) | the numbers a final report needs | no |
 | 5 | Forecast on a genuinely bursty dataset (for example NAB series or electricity) | the ETT test periods are mostly calm, so the hypothesis gets little chance to show | small, data only |
