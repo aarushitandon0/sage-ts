@@ -1,0 +1,8 @@
+# Paths are relative to the repo root. Populate app/assets with scripts/export_demo_assets.py.
+checkpoint: app/assets/sage_ts            # run dir: best.pt + meta.json (trained sage_ts, ETTh1, L=96, H=96)
+baselines:                                # optional; shown only if the directory exists
+  mamba_only: app/assets/mamba_only
+  transformer_only: app/assets/transformer_only
+sample_csv: app/assets/sample_window.csv  # raw-unit ETTh1 excerpt (test split)
+scaler: app/assets/scaler.json            # train-split mean/scale used at training time
+thresholds: app/assets/thresholds.json    # per-channel train 99th-percentile burstiness

@@ -1,0 +1,703 @@
+# SAGE-TS
+
+SAGE-TS is a time series forecaster that routes input patches between two sequence experts:
+
+- a **Mamba** expert (selective state space model) intended for calm segments, and
+- a **Transformer** expert (multi-head self-attention) intended for bursty segments.
+
+The routing decision is made from the **content** of the input window, using a causal Haar wavelet
+**burstiness score**, and not from the sequence length. The two experts exchange information through
+cross-attention inside every layer. The same burstiness score can also be used to flag anomalies.
+
+This repository is the mid-semester scope of the project: synthetic spike experiments, real ETT
+benchmarks, baselines, ablations over the router type, figures, tables and a small demo app.
+See `CLAUDE.md` for the scope and the hard rules the code follows.
+
+## Status (read this first)
+
+- **What this is for (product view):** see [`docs/product.md`](docs/product.md): use cases, the
+  "why Mamba + Transformer" explanation, a product concept and a 60-second pitch.
+- **All results in one place:** [`docs/results.md`](docs/results.md): full-data grid on ETTh1/ETTh2/Exchange
+  (9 models and routers, 3 seeds, 81 runs trained on a Colab T4), burst-stratified evaluation, router
+  diagnostics, the synthetic spike experiment (3 seeds) and the NAB anomaly benchmark.
+- **Headline:** SAGE-TS is competitive but not better than the Transformer-only baseline by more than
+  seed noise, with any router (3 seeds, small model). The free learned router collapses or inverts the
+  intended routing. The two router fixes (`wavelet_calibrated`, `wavelet_prior`) route by burstiness as
+  designed, but that does not improve average accuracy. The burstiness score is a good label-free
+  anomaly alarm (NAB: best F1, about 30% fewer false alarms than a rolling z-score).
+- Code, tests and tooling are complete (`pytest`; see section 10 for the count).
+- Datasets: ETTh1, ETTh2, ETTm1, ETTm2, Weather, Exchange-rate, Electricity, Traffic, ILI (standard
+  long-term-forecasting splits) and the labelled NAB realKnownCause anomaly series.
+- Training happens on Colab ([`notebooks/colab_sage_ts.ipynb`](notebooks/colab_sage_ts.ipynb)). The
+  current numbers use the small `configs/cpu_full.yaml` model (seeds 0 to 2, plus `configs/router_fix.yaml`).
+  Next: the full-size `configs/midsem.yaml` and its companion `configs/midsem_routers.yaml`; combine
+  the result folders with `scripts/merge_grids.py`.
+- The demo app assets in `app/assets/` come from the real ETTh1 checkpoints (SAGE-TS wavelet-only router,
+  test MSE 0.375). The screenshots below are older and were taken with the tiny smoke-test checkpoint.
+
+## Demo app screenshots
+
+The Streamlit app running on CPU with the tiny checkpoint (ETTh1, channel OT). Left: sidebar with the
+explanation of the gate, data source, channel, window start, anomaly threshold and baseline toggle.
+
+![Forecast view: input, flagged steps, truth, sage_learned, mamba_only and transformer_only](ss/2.png)
+
+The burstiness heat strip, the flagged steps, the per-layer gate strip and the per-window error table:
+
+![Burstiness, flagged steps, gate strip and window error table](ss/1.png)
+
+Because the checkpoint is barely trained, all three models miss the dip in the truth in the first
+screenshot and the gates sit in a narrow middle range. That is a property of this tiny checkpoint,
+not of the method.
+
+---
+
+## Quick start: commands
+
+All commands are run from the repository root. Windows PowerShell is shown first, then Linux/macOS.
+
+### 1. Setup (once)
+
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m pip install -e .
+.venv\Scripts\python scripts/download_data.py --all   # all forecasting csvs (except the large electricity/traffic) + NAB
+```
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt && pip install -e .
+python scripts/download_data.py --all          # add --include-large for electricity and traffic
+```
+
+### 2. Run the demo app (frontend and backend)
+
+The app is a single Streamlit process. There is no separate API server: Streamlit serves the web page
+(frontend) and runs the PyTorch model inside the same Python process (backend), on CPU, offline. One
+command starts both.
+
+```powershell
+.venv\Scripts\python -m streamlit run app/streamlit_app.py
+```
+
+Then open http://localhost:8501. Useful variants:
+
+```powershell
+# fixed port, no browser auto-open, headless (server only)
+.venv\Scripts\python -m streamlit run app/streamlit_app.py --server.port 8501 --server.headless true
+
+# reachable from other machines on the network
+.venv\Scripts\python -m streamlit run app/streamlit_app.py --server.address 0.0.0.0
+```
+
+Stop it with Ctrl+C in the terminal. Health check (backend up): `curl http://localhost:8501/_stcore/health`
+returns `ok`.
+
+The app needs the files in `app/assets/`. They are created by:
+
+```powershell
+# from any set of trained run folders (here: the tiny grid check)
+.venv\Scripts\python scripts/export_demo_assets.py `
+  --sage-ckpt results/ckpt/ETTh1_sage_learned_L96_H96_s0 `
+  --mamba-ckpt results/ckpt/ETTh1_mamba_only_L96_H96_s0 `
+  --transformer-ckpt results/ckpt/ETTh1_transformer_only_L96_H96_s0
+```
+
+### 3. Reproduce the CPU checks
+
+```powershell
+.venv\Scripts\python -m pytest -q                                                   # 194 tests (about 3 to 6 min on a 12-core CPU)
+.venv\Scripts\python experiments/train.py --config configs/tiny.yaml --dataset ETTh1 --model mamba   # tiny end-to-end run
+.venv\Scripts\python experiments/run_grid.py --config configs/tiny_grid.yaml --results-dir results/tiny_grid --device cpu
+.venv\Scripts\python experiments/make_tables.py --csv results/tiny_grid/results.csv
+```
+
+### 4. Experiment grids
+
+**Full data on a CPU (what `docs/results.md` reports).** 21 runs: ETTh1, ETTh2, Exchange-rate at
+L = H = 96, seed 0, models DLinear, mamba_only, transformer_only and SAGE-TS with all four routers,
+d_model 64. It runs as 7 parallel shards, takes a few hours on a 12-core laptop, and can be resumed:
+
+```bash
+bash scripts/run_cpu_grid.sh          # writes results/cpu_full/{results.csv,tables.md,tables.tex}
+```
+
+**Full-size grids on a GPU.** On Kaggle (Internet ON, GPU accelerator):
+
+```bash
+!bash scripts/kaggle_run.sh          # clones the repo, installs, downloads data, runs midsem.yaml, writes tables
+```
+
+On Google Colab, the easiest way is to open
+[`notebooks/colab_sage_ts.ipynb`](notebooks/colab_sage_ts.ipynb) in Colab (File -> Open notebook -> GitHub),
+choose a T4 GPU, and Run all. It installs, downloads the data, prints a time estimate, trains, and writes
+tables and figures to Google Drive. Or, with the shell script (results also go to Drive, so a disconnect
+loses nothing; rerun the cell to resume):
+
+```python
+from google.colab import drive; drive.mount('/content/drive')
+!git clone https://github.com/aarushitandon0/sage-ts.git /content/sagets
+!bash /content/sagets/scripts/colab_run.sh                                  # configs/midsem.yaml
+!CONFIG=configs/extended.yaml bash /content/sagets/scripts/colab_run.sh     # 5 datasets + DLinear, 120 runs
+```
+
+or by hand, inside the repo:
+
+```bash
+python experiments/run_grid.py --config configs/midsem.yaml --dry-run --device cuda    # count + estimated hours
+python experiments/run_grid.py --config configs/midsem.yaml --device cuda --resume     # the real run
+python experiments/make_tables.py --csv results/results.csv
+```
+
+**Upgrade experiment (approved 2026-12-05).** Open
+[`notebooks/colab_upgrade.ipynb`](notebooks/colab_upgrade.ipynb) in Colab and Run all. Stage A sweeps four
+training protocols (`configs/protocol_*.yaml`, lr x dropout, identical for every model) and picks one by
+validation MSE averaged over all models (`experiments/select_by_val.py protocol`). Stage B runs
+`configs/final_small.yaml` (156 runs) under that protocol (`run_grid.py --protocol`). The final SAGE-TS
+variant is picked on dev-set validation MSE (`select_by_val.py variant`), and `final_summary.md` reports its
+test error against every model, including on the held-out ETTm1.
+
+### 5. Figures from trained checkpoints
+
+```powershell
+$C = "results/ckpt"
+.venv\Scripts\python experiments/make_figures.py `
+  --sage-ckpt $C/ETTh1_sage_learned_L96_H96_s0 `
+  --mamba-ckpt $C/ETTh1_mamba_only_L96_H96_s0 `
+  --transformer-ckpt $C/ETTh1_transformer_only_L96_H96_s0 `
+  --sage-ckpt-ettm1 $C/ETTm1_sage_learned_L96_H96_s0 `
+  --results-csv results/results.csv --device cpu
+```
+
+Writes `heatmap.png`, `routing_fraction.png`, `forecast_examples.png`, `ablation_bar.png` and
+`anomaly_demo.png` to `results/figs/` at 300 dpi.
+
+### 6. Synthetic spike experiment
+
+```powershell
+.venv\Scripts\python experiments/synthetic_experiment.py --workers 6 --threads 2   # finished runs are skipped on rerun
+.venv\Scripts\python experiments/synthetic_experiment.py --quick                   # pipeline smoke test
+.venv\Scripts\python experiments/synthetic_experiment.py --plot-only               # redo tables/figures
+.venv\Scripts\python scripts/make_burstiness_demo.py
+.venv\Scripts\python scripts/make_synthetic_examples.py
+```
+
+### 7. Burst-stratified evaluation and router diagnostics (inference only)
+
+```powershell
+# combine Colab result folders first (results.csv + checkpoints; checks duplicates and model sizes)
+.venv\Scripts\python scripts/merge_grids.py --out results/colab/cpu_full_all `
+  results/colab/cpu_full results/colab/cpu_full_seeds12 results/colab/router_fix
+.venv\Scripts\python experiments/make_tables.py --csv results/colab/cpu_full_all/results.csv
+.venv\Scripts\python experiments/burst_analysis.py --results-dir results/colab/cpu_full_all --device cpu
+```
+
+Splits the test windows by input burstiness (threshold = train 90th percentile), reports MSE on bursty
+and calm windows per model, and for SAGE-TS the share of patches routed to the Transformer and the
+correlation between gate and burstiness. Writes `analysis/burst_analysis.md`, `burst_eval.csv`,
+`router_diag.csv` and `burst_mse.png`.
+
+### 8. Anomaly benchmark (NAB, labelled)
+
+```powershell
+.venv\Scripts\python scripts/download_data.py --datasets nab
+.venv\Scripts\python experiments/anomaly_benchmark.py        # results/anomaly/{nab_results.csv,nab_summary.md,nab_examples.png}
+```
+
+---
+
+## 1. Method
+
+### 1.1 Notation
+
+A window has lookback `L`, horizon `H` and `C` channels (`C = 7` for ETT). `x` in R^{L x C} is the input
+and `y` in R^{H x C} the target. `P` is the patch length (16), `S` the patch stride (8), `d` the token
+width (`d_model`), `N` the number of patches per window.
+
+### 1.2 Reversible instance normalisation (RevIN)
+
+Per instance and per channel, over the time axis of the lookback:
+
+```
+mu     = (1/L) * sum_t x_t
+sigma  = sqrt( (1/L) * sum_t (x_t - mu)^2 + eps ),   eps = 1e-5
+x_hat  = (x - mu) / sigma
+```
+
+The model works on `x_hat`. The forecast is mapped back with `y = y_hat * sigma + mu`. The statistics
+come from the lookback only. No affine parameters are used.
+
+### 1.3 Channel independence and patching
+
+Channels are folded into the batch: (B, L, C) becomes (B*C, L), so each channel is a separate series
+processed by the same weights (row index `b*C + c`). Each series is cut into overlapping patches:
+
+```
+N = floor((L - P) / S) + 1           N = 11 for L = 96,  41 for L = 336,  63 for L = 512
+patch_i = x_hat[i*S : i*S + P]
+```
+
+Each patch is embedded with a linear map plus learnable positional embeddings (truncated normal, std
+0.02): `h_i = W_p * patch_i + b_p + pos_i`, giving tokens of shape (B*C, N, d).
+
+### 1.4 Causal Haar wavelet burstiness
+
+For level `j` in {1, 2, 3} with window `w = 2^(j-1)`, the causal stationary (undecimated) Haar detail is
+
+```
+d_j(t) = ( mean(x[t-w+1 .. t]) - mean(x[t-2w+1 .. t-w]) ) / sqrt(2)
+```
+
+It is implemented as one fixed conv1d (kernel length `2^3 = 8`, no learning) with **left** replicate
+padding, so `d_j(t)` depends only on `x[..t]` and the output keeps length `L`. The per-step score is
+
+```
+scale_j = max( median_t |d_j(t)| , 0.01 )
+b_t     = max_j  |d_j(t)| / scale_j
+```
+
+The per-patch score is the **max** of `b_t` inside the patch (max rather than mean so a one-step spike is
+not diluted by calm neighbours):
+
+```
+b_i = max_{t in patch i} b_t
+```
+
+Important detail: the detail coefficients are strictly causal, but `scale_j` is the median over the whole
+lookback window, so the normalised score at time `t` uses window-level statistics. The window is always
+the lookback, so no horizon value can reach the burstiness module. The module runs under
+`torch.no_grad`. With Gaussian noise the per-patch score sits around 3 on calm data, so 3 is not a spike
+threshold; injected spikes typically score 10 or more.
+
+### 1.5 The SAGE layer
+
+Each layer (pre-LayerNorm) receives tokens `h` and computes, with `xn = LN(h)`:
+
+```
+hm = Mamba(xn)                     Mamba expert (selective SSM)
+ht = MHA(xn, xn, xn)               Transformer expert (multi-head self-attention)
+```
+
+**Cross-attention exchange** (both directions, simultaneous, gated by learned scalars initialised to 0):
+
+```
+hm' = hm + tanh(alpha) * XAttn(q = hm, k = ht, v = ht)
+ht' = ht + tanh(beta)  * XAttn(q = ht, k = hm, v = hm)
+```
+
+Because `alpha = beta = 0` at initialisation, the exchange starts switched off and is learned in gradually.
+It can be disabled (`use_exchange: false`).
+
+**Gated fusion**, with a per-patch gate `g` in (0, 1), shape (B*C, N, 1):
+
+```
+fused = (1 - g) * hm' + g * ht'
+h     = h + Dropout(fused)
+h     = h + Dropout( FFN( LN(h) ) )          FFN = Linear(d, d_ff) - GELU - Dropout - Linear(d_ff, d)
+```
+
+So `g` near 0 selects Mamba, `g` near 1 selects the Transformer, per patch and per layer.
+
+The Mamba expert is mambapy's `MambaBlock` (pure PyTorch parallel scan, no CUDA kernels), with state size
+16, expansion 2 and a depthwise causal convolution of width 4. In continuous form the selective SSM is
+`h'(t) = A h(t) + B(x_t) x_t`, `y_t = C(x_t) h_t`, discretised with an input-dependent step `Delta(x_t)`.
+The API was verified against the installed mambapy 1.2.0 source (`MambaConfig`, `MambaBlock`) as required
+by the project rules. `mamba-ssm` is deliberately not used.
+
+### 1.6 Router types
+
+| router | gate `g` | parameters |
+|---|---|---|
+| `learned` | `sigmoid( MLP([ log(1 + b_i), xn_i ]) )`, one MLP per layer, hidden width 32, GELU | per layer |
+| `wavelet_only` | `sigmoid( a * ( log(1 + b_i) - c ) )` with `a` init 2.0, `c` init `log(1 + 3)` | 2 scalars shared by layers |
+| `length_based` | fixed: `g = 1` on the last `ceil(N/3)` patches, `g = 0` on older patches | none |
+| `random` | `g ~ Bernoulli(0.5)` per (series, patch); fresh draws in training, a fixed seeded draw in eval | none |
+| `wavelet_calibrated` | as `wavelet_only`, but `c` is initialised to the median `log(1 + b_i)` of the **train** split (about 1.6 to 1.8 on ETTh1/ETTh2/Exchange instead of 1.39), so routing starts near 50/50 | 2 scalars |
+| `wavelet_prior` | `sigmoid( a * ( log(1 + b_i) - c ) + MLP_l([ log(1 + b_i), xn_i ]) )` with calibrated `c` and the MLP's output layer zero-initialised: starts exactly at the calibrated wavelet rule and learns a per-layer correction | 2 scalars + per-layer MLP |
+| `learned_balanced` | the `learned` gate, trained with a Switch-Transformer load-balancing loss instead of the entropy term (see 1.7) | per layer |
+
+The two last routers were added after the first real-data grid showed that the free `learned` router
+collapses onto Mamba or inverts the mapping, and that `wavelet_only` (centre tuned on synthetic data)
+sends 76 to 96% of real patches to the Transformer (`docs/results.md`, section 3). Calibration runs in
+`run_grid.py` and `train.py` through `calibrate_model` before training. It uses evenly spaced train
+windows (lookback only, no RNG consumed), and the calibrated `c` is stored in the checkpoint and in
+`meta.json` (`router_c`).
+
+`length_based` is a fixed rule that only **approximates** a length-driven split (recent patches to
+attention, older patches to Mamba). It is not an exact reproduction of any published length-routed model.
+`random` is a control. The `learned` router sees the burstiness score and the token content; `wavelet_only`
+sees only the score.
+
+### 1.7 Forecast head and loss
+
+After the last layer the tokens are flattened and projected: `y_hat = Linear(N*d -> H)(Dropout(flatten(h)))`,
+then unfolded to (B, H, C) and de-normalised by RevIN.
+
+Training loss for SAGE-TS:
+
+```
+loss = MSE(y_hat, y) + lambda * warmup(e) * mean_layers( mean( H_bin(g) ) )
+H_bin(g) = -( g log g + (1 - g) log(1 - g) )          nats, g clamped to [1e-6, 1 - 1e-6]
+warmup(e) = min(1, e / E_w)                             e = 0-indexed epoch
+lambda = 0.01, E_w = 2
+```
+
+For the `learned_balanced` router the entropy term is replaced by the two-expert form of the
+Switch-Transformer load-balancing loss (Fedus et al., JMLR 2022):
+
+```
+loss = MSE(y_hat, y) + lambda_bal * mean_layers( 2 * ( f * P + (1 - f) * (1 - P) ) )
+f = fraction of patches with g > 0.5 (no gradient),  P = mean(g),  lambda_bal = 0.01 (sage.bal_weight)
+```
+
+It equals 1 for balanced routing and grows to 2 when the router collapses onto one expert.
+
+**Linear skip path (`+lin` variants).** With `linear_skip=True` (tag `lin`), a DLinear forecaster (section
+1.10) is applied to the RevIN-normalised lookback and added to the deep forecast before RevIN
+de-normalisation: `y_hat = denorm( head(h) + DLinear(xn) )`. The same option exists for the single-expert
+baselines, so `transformer_only_lin` is the control for "is the gain only the linear path?".
+
+**Parameter matching (`+pm` variants).** Tag `pm` shrinks SAGE-TS's d_model (in steps of n_heads, d_ff in
+proportion) to the largest size whose parameter count does not exceed the larger single expert built from
+the same config (`param_matched_cfg` in `sage/models/factory.py`). At d_model 64 this gives d_model 48
+(167k parameters against Mamba-only's 168k).
+
+The entropy term pushes gates towards decisive 0/1 routing, ramped in over the first epochs. Baselines use
+plain MSE. Validation and test metrics are always plain MSE and MAE.
+
+### 1.8 Baselines
+
+`mamba_only` and `transformer_only` (PatchTST-style) share the exact same RevIN, patching, embedding,
+FFN and head code as SAGE-TS (`sage/models/layers.py`), with one expert per layer and no gate, so the
+comparison differs only in the mixing mechanism.
+
+### 1.9 Anomaly flag
+
+A step is flagged when its per-step burstiness `b_t` exceeds a threshold. The default threshold is the
+**99th percentile of per-step scores over the training split only** (non-overlapping length-`L` train
+windows of that channel, each standardised like RevIN). The flag needs no labels and no model output.
+`anomaly_demo.png` and the app slider illustrate it and are a **qualitative demo, not a benchmark**.
+
+### 1.10 DLinear sanity baseline
+
+`dlinear` (Zeng et al., AAAI 2023) splits the lookback into a moving-average trend (kernel 25) and a
+remainder, applies one linear map L -> H to each and adds them. Weights are shared across channels and
+there is no RevIN, as in the paper. It has about 18.6k parameters at L = H = 96. It is the standard check
+that a deep model actually beats a linear one.
+
+### 1.11 Anomaly benchmark (NAB)
+
+`experiments/anomaly_benchmark.py` turns the qualitative anomaly flag into a measured result on the
+7 labelled **NAB realKnownCause** series (machine failure, AWS incidents, NYC taxi demand anomalies, ...).
+Three causal detectors share a trailing window of L = 96 steps:
+
+| detector | score at time t |
+|---|---|
+| `wavelet` (ours) | per-step Haar burstiness of the last step of the RevIN-standardised trailing window (the router's score) |
+| `zscore` | abs(x_t - mean) / std over the previous L - 1 steps |
+| `diff_mad` | abs(x_t - x_{t-1}) / median absolute first difference over the previous L - 1 steps |
+
+The threshold is a percentile (main 99.5; sweep 99, 99.5, 99.9) of the scores in NAB's probationary
+period (first 15%). That period is used for calibration only and never scored. Crossings within 96
+steps form one alarm event. A labelled window is detected if any alarm step falls inside it, and an
+event is a true positive if any of its steps does. Reported: window recall, event precision, event F1,
+false-alarm events per 1000 steps, and threshold-free per-step PR-AUC.
+
+---
+
+## 2. Data
+
+### 2.1 ETT
+
+`sage/data/ett.py` uses the standard Informer/Autoformer borders. With one "month" = 30*24 rows for ETTh1
+(hourly) and 4x that for ETTm1 (15 minutes):
+
+```
+train [0, 12 months)   val [12 months - L, 16 months)   test [16 months - L, 20 months)
+```
+
+Val and test start `L` rows early so their first target window has a full lookback. A `StandardScaler`
+is **fit on train rows only** and applied to every split, and all metrics are on this normalised scale
+(standard ETT protocol). The number of windows in a split with `n` rows is `n - L - H + 1`.
+For L = H = 96:
+
+| dataset | train | val | test |
+|---|---|---|---|
+| ETTh1 | 8449 | 2785 | 2785 |
+| ETTm1 | 34369 | 11425 | 11425 |
+
+`python scripts/count_windows.py` prints these. `max_rows` (used only by `configs/tiny.yaml` and
+`tiny_grid.yaml`) keeps the first N rows and splits them 12:4:4, for smoke tests only.
+
+### 2.1b Other forecasting datasets
+
+All datasets are read by the same registry and dataset class (`sage/data/ett.py`, `DATASETS`), use a
+train-only `StandardScaler`, and follow the standard splits of the long-term forecasting literature:
+ETTh2/ETTm2 use the ETT month borders above, and all others use the Autoformer 7:1:2 split
+(`train [0, 0.7n)`, `val [0.7n - L, 0.8n)`, `test [0.8n - L, n)`, rounding as in the original loaders).
+The window counts match the published ones (checked by `tests/test_datasets.py`).
+
+| dataset | rows | channels | step | train / val / test windows (L = H = 96) | source |
+|---|---|---|---|---|---|
+| ETTh1, ETTh2 | 17,420 | 7 | 1 h | 8449 / 2785 / 2785 | ETDataset (GitHub) |
+| ETTm1, ETTm2 | 69,680 | 7 | 15 min | 34369 / 11425 / 11425 | ETDataset (GitHub) |
+| weather | 52,696 | 21 | 10 min | 36696 / 5175 / 10444 | Autoformer release, HF mirror AutonLab/Timeseries-PILE |
+| exchange_rate | 7,588 | 8 | 1 day | 5120 / 665 / 1422 | same |
+| electricity | 26,304 | 321 | 1 h | (large, GPU only) | same |
+| traffic | 17,544 | 862 | 1 h | (large, GPU only) | same |
+| national_illness | 966 | 7 | 1 week | use L = 36, H = 24 | same |
+
+NAB: 7 univariate realKnownCause series with the official `combined_windows.json` labels,
+downloaded into `data/raw/nab/`.
+
+### 2.2 Synthetic spike tasks
+
+Both tasks share a calm base `0.5 sin(2 pi t / 64 + phi1) + 0.5 sin(2 pi t / 200 + phi2) + N(0, 0.02^2)`
+and add rectangular pulses (amplitude 4 to 6, width 2 to 3 steps).
+
+- **Task A (periodic):** a spike every `K` steps, `K` uniform in {150..250} per series, with +/-2 steps of jitter.
+- **Task B (echo):** primary spikes at random gaps (uniform 500 to 900), and for each primary at `s`
+  an echo at exactly `s + 450` with 0.6x amplitude and the same width. Gaps larger than 450 plus the width
+  guarantee an echo never overlaps the next primary.
+
+Series are split **by series** (default 40 series: 28 train, 6 val, 6 test), so no window crosses a split.
+Reported per model: overall MSE/MAE, MSE on spike-window steps (within +/-3 of a target spike), MSE on
+calm steps, and for Task B the MSE on echo-only windows (horizon holds an echo but no primary). A
+non-model reference `ref_spike_blind` forecasts the true calm signal perfectly but never predicts a spike;
+its spike MSE is the "missed the spike" error level. Config: `configs/synthetic.yaml` (L = 512, H = 96,
+d_model 64, 2 layers, 8 epochs, patience 3, seeds 0 to 2).
+
+---
+
+## 3. Training protocol (identical for every model)
+
+| item | value |
+|---|---|
+| optimiser | AdamW, lr 5e-4, weight decay 1e-2 |
+| loss | MSE (SAGE-TS adds the entropy term above) |
+| gradient clipping | max norm 1.0 |
+| LR schedule | ReduceLROnPlateau on val MSE, factor 0.5, patience 1 |
+| early stopping | patience 3 epochs on val MSE |
+| model selection | best validation MSE checkpoint, then evaluated once on test |
+| mid-sem hyperparameters | d_model 128, n_layers 2, d_ff 256, n_heads 8, dropout 0.1, patch 16, stride 8, batch 32, max 20 epochs |
+| seeds | python, numpy, torch (CPU and CUDA) all seeded; same split code for all models |
+
+Checkpoints: `best.pt` (best val MSE) and `last.pt` (every epoch, includes optimiser, scheduler, epoch,
+best value, patience counter, history and RNG state) so a run resumes exactly. Per-epoch `sec_per_epoch`
+and peak memory are recorded (CUDA allocator peak on GPU, process peak RSS on CPU).
+
+Parameter counts at L = 96, H = 96, d_model 128, 2 layers: mamba_only 504,672; transformer_only 403,808;
+SAGE-TS 900,964 to 909,350 depending on router. SAGE-TS carries both experts plus two cross-attention
+blocks per layer, so it has about 1.8 to 2.2 times the parameters of a single-expert baseline. Keep this
+in mind when comparing accuracy.
+
+---
+
+## 4. The experiment grid (`experiments/run_grid.py`)
+
+Defined in `configs/midsem.yaml` under `grid`:
+
+- datasets: ETTh1, ETTm1
+- models: mamba_only, transformer_only, sage_ts with routers learned, wavelet_only, length_based
+- L = 96, H in {96, 192}, seeds {0, 1}
+- extra run type: ETTh1, L = 336, H = 96, models mamba_only, transformer_only, sage_learned, seed 0 only
+
+Count: 2 datasets x 2 horizons x 2 seeds x 5 variants = 40, plus 3 extra = **43 runs**. Order: seeds are the
+outermost loop, so seed 0 finishes completely first; extra runs come last.
+
+**Run id:** `<dataset>_<label>_L<L>_H<H>_s<seed>`, for example `ETTh1_sage_learned_L96_H96_s0`.
+
+**results.csv** (one row appended and fsynced per finished run): `run_id, dataset, model, router, L, H,
+seed, mse, mae, params, sec_per_epoch, peak_mem_mb, epochs_run, best_val_mse, wall_sec, device`.
+
+**Resumability**
+- A run whose id is already in `results.csv` is skipped on restart.
+- An interrupted run restarts from scratch by default, or continues from
+  `results/ckpt/<run_id>/last.pt` with `--resume` (the same epoch counter, optimiser, scheduler and RNG).
+- A run that raises an exception is logged, the grid continues, the run is retried next time, and the
+  process exits non-zero at the end.
+- Verified by killing the tiny grid mid-run and restarting: finished runs were skipped, the interrupted run
+  resumed at the saved epoch, and a final restart reported 13 done, 0 to run.
+
+**Flags:** `--config`, `--device {auto,cpu,cuda}`, `--results-dir`, `--resume`, `--dry-run`, `--filter`.
+
+**`--filter`** takes comma-separated terms that are AND-ed, each a substring or glob of the run id, for
+example `ETTh1,sage_learned,H96`.
+
+**`--dry-run`** prints the number of runs (and how many are done) and an estimated time. For each
+(model, L) it times a few batches on the tiny data slice at full model size, then scales the per-window
+time to the true train and val window counts (`sec/epoch = t_train * n_train + t_eval * n_val`, the
+validation pass having no backward step) and multiplies by `max_epochs`. It is an upper bound because early
+stopping shortens real runs, and it is specific to the device used. On the development CPU it gave about
+817 hours (mambapy dominates on CPU), which is why the grid targets a GPU. Timings are cached in
+`<results-dir>/tiny_timing.json`.
+
+Caveat: on CPU the peak-memory column is the process-wide peak, so it only ever rises across runs in one
+grid. On GPU it is exact per run.
+
+### Tables (`experiments/make_tables.py`)
+
+Reads `results.csv` and writes `results/tables.md` and `results/tables.tex`: mean +/- sample standard
+deviation (ddof = 1) over seeds, best mean per column in bold (ties at 3 decimals share bold). One table
+for L = 96 with an MSE and MAE column pair per (dataset, horizon), and a second table for the long-lookback
+runs (single seed, so no standard deviation). The LaTeX output needs `\usepackage{booktabs}`.
+
+---
+
+## 5. Figures (`experiments/make_figures.py`)
+
+All figures are 300 dpi with fonts of 11 pt or larger, and a fixed colour per model
+(`sage/utils/plotting.py`). Inputs are run folders; the dataset, L, H and model config are read from the
+`meta.json` (or `metrics.json`) next to `best.pt`.
+
+1. `heatmap.png`: one ETTh1 test window and channel (default OT, the window with the largest burstiness):
+   the input on top, a heat strip of per-patch burstiness, then one gate strip per layer.
+2. `routing_fraction.png`: fraction of patches with `g > 0.5`, per layer and per dataset, over the test split.
+3. `forecast_examples.png`: truth against mamba_only, transformer_only and sage_ts on the 3 test windows
+   with the largest burstiness (at least `L + H` rows apart, relaxed on very short splits).
+4. `ablation_bar.png`: test MSE per model variant per dataset from `results.csv`, one panel per horizon,
+   error bars are the standard deviation over seeds.
+5. `anomaly_demo.png`: series with above-threshold steps marked, and the forecast residual
+   (truth minus forecast) over consecutive windows. Labelled as a qualitative demo.
+
+Whether spikes visibly line up with high gate values depends on the trained router. With the tiny
+checkpoint they do not; check this on the real checkpoints before using the figure.
+
+---
+
+## 6. Demo app
+
+Files: `app/streamlit_app.py` (page), `app/demo_core.py` (logic, no Streamlit dependency, unit tested),
+`app/app_config.yaml` (checkpoint paths), `app/assets/` (exported files), `docs/demo_script.md` (6-step
+presentation walkthrough).
+
+Features:
+- Choose the sample ETTh1 window or upload an ETT-format CSV; pick the channel and the window start.
+- Shows the input, the sage_ts forecast (and optionally mamba_only and transformer_only if their
+  checkpoints exist) against the truth when L + H rows are available, in raw units.
+- Shows the per-patch burstiness strip, the flagged steps and the per-layer gate strips.
+- Threshold slider for the anomaly flag (default: the train 99th percentile for that channel).
+- Sidebar text explaining the gate.
+- Window error table (MSE and MAE on the normalised scale, all channels).
+- The model load is cached (`st.cache_resource`), so it loads once per server process.
+
+Input handling: raw values are scaled with the **training** scaler saved in `app/assets/scaler.json`. Only
+the `L` lookback rows are passed to the model. The horizon rows are used only for scoring and plotting.
+This is covered by a test that changes future rows and checks the forecast and burstiness are unchanged.
+
+Clear error messages are shown for: unreadable or empty CSV, missing columns (lists which), non-numeric
+values, NaN or infinite values, and fewer rows than the lookback. Between L and L + H - 1 rows the forecast
+is shown without truth. Expected CSV header: optional `date`, then `HUFL, HULL, MUFL, MULL, LUFL, LULL, OT`.
+
+`scripts/export_demo_assets.py` writes into `app/assets/`: slim checkpoints (weights only) with
+`meta.json` per model, `scaler.json` (train mean and scale), `thresholds.json` (per-channel train 99th
+percentile) and `sample_window.csv` (480 raw test-split rows). It requires ETTh1, L = 96, H = 96 runs.
+
+---
+
+## 7. Leakage and reproducibility rules
+
+1. Scalers are fit on train rows only. Val and test reuse the train statistics.
+2. Horizon values never reach the burstiness module or the model input. Only the lookback is scored.
+3. Metrics are reported on the normalised scale (MSE and MAE).
+4. Python, numpy and torch are seeded; the same split code serves every model.
+5. Every script accepts `--device {auto,cpu,cuda}`. `configs/tiny.yaml` runs end to end on CPU quickly.
+6. mambapy is used, not mamba-ssm. The threshold for anomalies uses training data only.
+7. Dependencies are limited to torch, numpy, pandas, scikit-learn, matplotlib, pyyaml, tqdm, pytest,
+   mambapy and streamlit.
+
+Note that RevIN, the scale in the burstiness score and the anomaly score all use statistics of the
+lookback window, which is legitimate because the lookback is the model input.
+
+---
+
+## 8. Configuration reference
+
+Configs are YAML files merged over defaults (`sage/utils/config.py`); unknown sections or keys raise an error.
+
+| section | keys (defaults) |
+|---|---|
+| `data` | L 96, H 96, batch_size 32, num_workers 0, max_rows null |
+| `model` | patch_len 16, stride 8, d_model 128, n_layers 2, d_ff 256, n_heads 8, dropout 0.1 |
+| `sage` | use_exchange true, ent_weight 0.01, ent_warmup_epochs 2 |
+| `train` | max_epochs 10, lr 5e-4, weight_decay 1e-2, grad_clip 1.0, patience 3, lr_patience 1, lr_factor 0.5, max_train_batches null |
+| `grid` | datasets, models, routers, L, H, seeds, extra (list of {dataset, L, H, seeds, variants}) |
+| `synthetic` | n_series 40, n_val 6, n_test 6, series_len 4000, data_seed 0, train_stride 25, val_stride 25, test_stride 4 |
+
+Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `tiny.yaml` (CPU smoke test),
+`tiny_grid.yaml` (CPU check of the grid), `synthetic.yaml` (synthetic experiment).
+
+---
+
+## 9. Repository layout
+
+| path | purpose |
+|---|---|
+| `sage/data/ett.py` | dataset registry (ETT, Weather, Exchange, ...), standard splits, train-only scaler, `get_loaders` |
+| `sage/data/nab.py` | NAB loader: series + per-step label mask from the official windows |
+| `sage/models/dlinear.py` | DLinear baseline |
+| `sage/utils/anomaly.py` | causal anomaly detectors and event-level metrics |
+| `experiments/anomaly_benchmark.py` | NAB benchmark, summary table and figure |
+| `experiments/burst_analysis.py` | burst-stratified test error and router diagnostics for a finished grid |
+| `notebooks/colab_sage_ts.ipynb` | Colab notebook: install, data, grid, tables, figures, analysis on Drive |
+| `docs/product.md`, `docs/results.md` | product framing; consolidated results |
+| `sage/data/synthetic.py` | Task A and Task B generators, series-level split, masks, echo-only helper |
+| `sage/models/revin.py`, `patching.py`, `layers.py` | RevIN, patching, shared blocks, parameter count |
+| `sage/models/wavelet.py` | causal Haar details, per-step and per-patch burstiness |
+| `sage/models/experts.py` | `MambaExpert`, `TransformerExpert` |
+| `sage/models/baselines.py` | `PatchForecaster` (mamba_only, transformer_only) |
+| `sage/models/sage_ts.py` | `SAGETS` with the seven routers, router calibration, linear skip path, entropy and load-balancing losses |
+| `sage/models/factory.py` | one code path to build any model from a name and config |
+| `sage/utils/trainer.py` | shared Trainer (schedule, early stopping, best/last checkpoints, resume) |
+| `sage/utils/checkpoint.py` | rebuild a model from a run folder (`meta.json` or `metrics.json`) |
+| `sage/utils/analysis.py` | burstiness helpers, train-only threshold, routing diagnostics |
+| `sage/utils/config.py`, `seed.py`, `metrics.py`, `plotting.py` | config merge, seeding and device, masked metrics, shared style |
+| `experiments/train.py` | train one model on ETT |
+| `experiments/run_grid.py` | resumable grid |
+| `experiments/make_tables.py`, `make_figures.py` | tables and figures |
+| `scripts/merge_grids.py` | combine several grid result folders (results.csv + checkpoints) into one, with safety checks |
+| `experiments/select_by_val.py` | validation-only selection of the training protocol and of the final SAGE-TS variant; final summary |
+| `sage/utils/labels.py` | table labels with variant tags (`_lin`, `_pm`): names, order, colours |
+| `notebooks/colab_upgrade.ipynb` | Colab notebook for the upgrade experiment (stage A + stage B) |
+| `experiments/synthetic_experiment.py` | synthetic spike experiment |
+| `app/` | Streamlit demo |
+| `scripts/` | data download, Kaggle runner, asset export, demo figures, window counts |
+| `tests/` | 194 tests |
+| `docs/demo_script.md` | 6-step presentation script |
+| `ss/` | app screenshots used in this README |
+
+Outputs (git-ignored): `results/results.csv`, `results/ckpt/<run_id>/{best.pt,last.pt,meta.json,history.json}`,
+`results/tables.md`, `results/tables.tex`, `results/figs/`.
+
+---
+
+## 10. Tests
+
+`pytest` runs 194 tests covering the wavelet filters and causality, RevIN, patching, data borders and
+scaler, synthetic generators, metrics, baselines, SAGE-TS routers and gradients, the trainer and resume,
+the grid (expansion to 43 runs, filter, csv append and skip, real `run_one` plus resume), the table
+renderer (bold placement, mean +/- std), the analysis helpers, all five figures at 300 dpi, the demo core
+(every error message, no horizon leakage) and the Streamlit page via Streamlit's `AppTest`. Tests that need
+`data/raw/*.csv` skip themselves if the data has not been downloaded. Run `python scripts/download_data.py`
+first for the full set.
+
+---
+
+## 11. Known limitations and notes
+
+- The free `learned` router converges to near-constant or inverted gates on the real runs (3 seeds; see
+  `docs/results.md`, section 3). The entropy term does not prevent it. `wavelet_prior` (wavelet rule plus
+  a zero-initialised learned correction) keeps the intended ordering.
+- mambapy is pure PyTorch, so on CPU the selective scan dominates run time. Two torch threads per process
+  is about as fast as ten, so parallel processes give better throughput.
+- The gate of the `random` router and the `length_based` router carries no information about the input.
+  They exist as controls.
+- pandas 2.2.3 and matplotlib 3.9.2 are pinned because newer wheels were blocked by Windows Smart App
+  Control on the development machine.
+- SAGE-TS has roughly twice the parameters of a single-expert baseline; a parameter-matched comparison is
+  not part of the mid-sem scope.
+- The Kaggle script only preserves progress across sessions if `results/` survives (saved notebook version
+  or persistent directory).

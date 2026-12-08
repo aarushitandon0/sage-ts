@@ -1,0 +1,18 @@
+# Synthetic spike experiments (Task A periodic, Task B echo). Identical for every model.
+data:
+  L: 512
+  H: 96
+  batch_size: 64
+model:
+  d_model: 64
+  n_layers: 2
+train:
+  max_epochs: 8
+  patience: 3
+synthetic:
+  n_series: 40        # 28 train / 6 val / 6 test series
+  series_len: 4000
+  data_seed: 0        # same data for every model and seed
+  train_stride: 25    # 28 x 136 = 3808 train windows (~60 batches/epoch)
+  val_stride: 25
+  test_stride: 4      # denser test windows so Task B has enough echo-only windows

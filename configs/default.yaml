@@ -1,0 +1,14 @@
+# Mid-sem ETT runs (ETTh1/ETTm1, L=96, H in {96, 192}, seeds {0, 1}).
+data:
+  L: 96
+  H: 96
+  batch_size: 32
+model:
+  d_model: 128
+  n_layers: 2
+  d_ff: 256
+  n_heads: 8
+  dropout: 0.1
+train:
+  max_epochs: 10
+  patience: 3

@@ -1,0 +1,19 @@
+# CPU check of run_grid.py: first 2000 rows, 1 epoch, small grid + the long-lookback extra run.
+data:
+  max_rows: 2000
+  batch_size: 32
+model:
+  d_model: 64
+  n_layers: 1
+train:
+  max_epochs: 2
+  patience: 3
+grid:
+  datasets: [ETTh1, ETTm1]
+  models: [mamba_only, transformer_only, sage_ts]
+  routers: [learned, wavelet_only, length_based]
+  L: [96]
+  H: [96]
+  seeds: [0]
+  extra:
+    - {dataset: ETTh1, L: 336, H: 96, seeds: [0], variants: [mamba_only, transformer_only, sage_learned]}

@@ -1,0 +1,10 @@
+# CPU smoke test: must run end-to-end in < 2 minutes.
+# max_rows uses the first 2000 rows split 12:4:4 (1200 train rows); see sage/data/ett.py.
+data:
+  max_rows: 2000
+  batch_size: 32
+model:
+  d_model: 64
+  n_layers: 1
+train:
+  max_epochs: 2

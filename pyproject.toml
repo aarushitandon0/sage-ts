@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sage-ts"
+version = "0.1.0"
+description = "SAGE-TS: wavelet-routed Mamba/Transformer mixture for time series forecasting"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "torch",
+    "numpy",
+    "pandas",
+    "scikit-learn",
+    "matplotlib",
+    "pyyaml",
+    "tqdm",
+    "mambapy",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+app = ["streamlit"]
+
+[tool.setuptools.packages.find]
+include = ["sage*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

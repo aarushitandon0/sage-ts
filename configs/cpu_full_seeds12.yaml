@@ -1,0 +1,23 @@
+# Seeds 1 and 2 of configs/cpu_full.yaml (identical otherwise). Write into the SAME results dir as the
+# seed-0 run so make_tables.py reports mean +/- std over 3 seeds, e.g. on Colab (notebook cell 4):
+#   CONFIG = "cpu_full_seeds12"; RESULTS_NAME = "cpu_full"
+# 42 runs; about the same GPU time per run as cpu_full.
+data:
+  batch_size: 64
+model:
+  d_model: 64
+  n_layers: 2
+  d_ff: 128
+  n_heads: 4
+  dropout: 0.1
+train:
+  max_epochs: 10
+  patience: 3
+grid:
+  datasets: [ETTh1, ETTh2, exchange_rate]
+  models: [dlinear, mamba_only, transformer_only, sage_ts]
+  routers: [learned, wavelet_only, length_based, random]
+  L: [96]
+  H: [96]
+  seeds: [1, 2]
+  extra: []

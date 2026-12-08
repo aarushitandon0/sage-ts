@@ -1,0 +1,35 @@
+# Stage B (approved 2026-12-05): baselines, controls and the upgraded SAGE-TS variants under the protocol
+# selected in stage A. ALWAYS run with --protocol <stage A dir>/selected_protocol.json, which sets lr,
+# dropout, max_epochs and patience (the values below are only fallbacks).
+#   dev datasets (variant selection on validation): ETTh1, ETTh2, exchange_rate
+#   held-out dataset (never used for any choice):   ETTm1
+# Variants (sage/models/factory.py tags): +lin = DLinear skip path, +pm = parameter-matched SAGE-TS.
+#   transformer_only+lin        control: is a gain just the linear path?
+#   sage_ts+lin x 4 routers     wavelet_calibrated, wavelet_prior, learned_balanced, random (control)
+#   sage_ts+lin+pm x 4 routers  same at single-expert size (control for "it is just bigger")
+#   extra: sage_wavelet_calibrated without the linear path (ablation of the skip path)
+# 4 datasets x 3 seeds x 13 variants = 156 runs.
+data:
+  batch_size: 64
+model:
+  d_model: 64
+  n_layers: 2
+  d_ff: 128
+  n_heads: 4
+  dropout: 0.1
+train:
+  lr: 5.0e-4
+  max_epochs: 30
+  patience: 5
+grid:
+  datasets: [ETTh1, ETTh2, exchange_rate, ETTm1]
+  models: [dlinear, mamba_only, transformer_only, transformer_only+lin, sage_ts+lin, sage_ts+lin+pm]
+  routers: [wavelet_calibrated, wavelet_prior, learned_balanced, random]
+  L: [96]
+  H: [96]
+  seeds: [0, 1, 2]
+  extra:
+    - {dataset: ETTh1, L: 96, H: 96, seeds: [0, 1, 2], variants: [sage_wavelet_calibrated]}
+    - {dataset: ETTh2, L: 96, H: 96, seeds: [0, 1, 2], variants: [sage_wavelet_calibrated]}
+    - {dataset: exchange_rate, L: 96, H: 96, seeds: [0, 1, 2], variants: [sage_wavelet_calibrated]}
+    - {dataset: ETTm1, L: 96, H: 96, seeds: [0, 1, 2], variants: [sage_wavelet_calibrated]}

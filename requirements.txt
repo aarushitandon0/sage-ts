@@ -1,0 +1,12 @@
+# CPU wheels: pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch
+numpy
+# pandas/matplotlib pinned: newer wheels were blocked by Windows Smart App Control on the dev machine
+pandas==2.2.3
+scikit-learn
+matplotlib==3.9.2
+pyyaml
+tqdm
+pytest
+mambapy==1.2.0
+streamlit
