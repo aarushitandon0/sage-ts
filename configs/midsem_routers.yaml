@@ -1,9 +1,10 @@
 # Companion to configs/midsem.yaml: the routers that grid does not contain, at the SAME model size and
 # protocol. `random` is the routing control from the mid-sem scope; `wavelet_calibrated` and
 # `wavelet_prior` are the router fixes validated on the small grid (docs/results.md, section 3).
-# On Colab (notebook cell 4): CONFIG = "midsem_routers"; RESULTS_NAME = CONFIG. Run it after (or in a
-# different Colab session from) midsem, then combine both result folders locally:
-#   python scripts/merge_grids.py --out results/colab/midsem_all results/colab/midsem results/colab/midsem_routers
+# Run on CUDA after `midsem`, with the same selected upgrade protocol:
+# python experiments/run_grid.py --config configs/midsem_routers.yaml --device cuda --results-dir results/midsem_routers --protocol results/upgrade/protocol/selected_protocol.json
+# Then merge both result folders locally:
+#   python scripts/merge_grids.py --out results/midsem_all results/midsem results/midsem_routers
 # 2 datasets x 2 horizons x 2 seeds x 3 routers = 24 runs.
 data:
   batch_size: 32

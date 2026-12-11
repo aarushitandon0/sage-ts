@@ -107,5 +107,6 @@ def test_streamlit_page_runs_and_reports_bad_upload():
 
     at = AppTest.from_file(str(dc.REPO_ROOT / "app" / "streamlit_app.py"), default_timeout=120).run()
     assert not at.exception and not at.error
+    assert any("not guaranteed to follow it" in m.value for m in at.markdown)
     at.radio[0].set_value("Upload CSV").run()  # no file yet: an info hint, not an error
     assert not at.exception and any("Upload a CSV" in i.value for i in at.info)

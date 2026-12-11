@@ -27,8 +27,9 @@ Each input patch (16 steps) is processed by two experts: a **Mamba** expert (che
 stretches) and a **Transformer** expert (attention, good on bursty stretches). The gate **g** in [0, 1]
 mixes them per patch and per layer: **g near 0 = Mamba, g near 1 = Transformer**.
 
-The gate is driven by a **wavelet burstiness score** computed from the input window only (never the
-future): how large the recent Haar wavelet details are compared with the window's typical level.
+The checkpoint uses a **learned-balanced router**. The causal wavelet burstiness score is computed
+from the input window only (never the future), but the learned gate is not guaranteed to follow it.
+The score drives the separate anomaly flag.
 
 The same score can flag **anomalies**: steps whose score exceeds a threshold. The default threshold is the
 99th percentile of scores on the *training* data. This is a qualitative demo, not a benchmark.

@@ -179,7 +179,7 @@ def main() -> None:
     if args.summary:
         md = summary_markdown(args.csv, r["label"], dev)
         Path(args.summary).write_text(md, encoding="utf-8")
-        print(md)
+        print(f"wrote summary to {args.summary}")
 
 
 if __name__ == "__main__":

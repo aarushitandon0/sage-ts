@@ -6,10 +6,11 @@ This page answers one question: *"Mamba + Transformer for time series... but for
 
 ## 1. The one-sentence version
 
-**SAGE-TS forecasts machine and business signals that are calm most of the time but sometimes spike,
-and it tells you when a spike is happening and which part of its model handled it.**
+**SAGE-TS is a prototype forecaster for machine and business signals with occasional bursts. Its
+causal burstiness score can flag unusual changes, while its per-patch gates expose the expert mix;
+the selected learned gate is not yet a reliable explanation of burstiness.**
 
-Tagline for slides: **"Forecasts that know when the calm ends."**
+Tagline for slides: **"Forecast the signal. Surface the burst."**
 
 ---
 
@@ -69,9 +70,11 @@ This is the key difference from earlier hybrid models, which split by *position*
    detector. On the labelled NAB benchmark it gives the best event F1 and the fewest false alarms of
    the three detectors tested (`results/anomaly/nab_summary.md`).
 2. **An explanation.** The gate strip shows, per patch, "this region was treated as a burst".
-   An operator can see *why* the forecast changed. This holds for the wavelet router, whose gate
-   tracks burstiness (correlation +0.85 to +0.98 on real data), and the demo app uses that router.
-   The free learned router does not yet produce a meaningful gate (`docs/results.md`, section 3).
+   An operator can inspect the routing decision, but it is not automatically a faithful explanation
+   of forecast changes. The calibrated wavelet router tracks burstiness (correlation +0.87 to +0.99
+   on the small real-data grid). In the upgrade grid, the validation-selected learned-balanced router
+   has weak or negative burstiness correlation on most datasets and does not establish an accuracy
+   gain (`docs/results.md`, sections 3 and 6.2).
 3. **One model, two jobs.** Forecasting and alerting share the same input pipeline and the same score,
    which makes them simpler to deploy than two separate systems.
 
@@ -97,14 +100,18 @@ benchmark data exactly. AIOps is the easiest market to explain, because everyone
 
 **User:** an operations engineer at a utility (or an SRE at a software company).
 
-**What they see** (the Streamlit demo already does steps 1 to 4 for one asset):
+**What they see** (the product dashboard, `app/dashboard.py`, does steps 1 to 6):
 
 1. Upload or stream a sensor CSV (one or many channels).
-2. Get the next 96 steps forecast (4 days of hourly data) for every channel.
-3. See a burstiness heat strip and the flagged steps. An alert fires when the score crosses a
+2. Get a fleet overview: one row per asset with a status chip, sparkline, alarm count and wastage bar.
+3. Get the next 96 steps forecast (4 days of hourly data) for the focused asset.
+4. See a burstiness heat strip and the flagged steps. An alert fires when the score crosses a
    threshold calibrated on that asset's own history (no labels needed).
-4. See the gate strip, which shows where the model switched to "burst mode". That is the explanation.
-5. (Roadmap) Get a daily ranked list: "these 5 transformers are most likely to spike this week".
+5. Inspect the gate strip to see the learned expert mixture. It may not align with burstiness; the
+   separate causal wavelet score drives the anomaly flag.
+6. Read a consumption report (daily totals, peak, load factor, hourly profile) and descriptive wastage
+   indicators (off-hours load, base load, peakiness).
+7. (Roadmap) Get a daily ranked list: "these 5 transformers are most likely to spike this week".
 
 **Value metric you can quote:** at the same threshold rule, the wavelet alarm raised about
 **30% fewer false alarms per 1,000 steps than a rolling z-score** on NAB (1.78 vs 2.54), with a
@@ -115,46 +122,43 @@ monitoring tools.
 
 | Step | What | Why |
 |---|---|---|
-| 1 | Wrap `app/demo_core.py` in a small REST API (`/forecast`, `/score`) | other systems can call it |
-| 2 | One model per asset family, fine-tuned per site | channel-independent patching already makes the model reusable across assets |
-| 3 | Streaming scorer: the burstiness score is causal and costs one fixed convolution per step | real-time alarms on cheap hardware |
-| 4 | Alert routing (email/Slack) with the gate strip attached as an explanation image | trust and adoption |
-| 5 | Feedback loop: the operator marks each alarm as real or false, and the threshold re-tunes | gets better per customer |
+| 1 | Fleet dashboard with reports and wastage (`app/dashboard.py`) | done: it reads like a monitoring product, not a single-series demo |
+| 2 | Wrap `app/demo_core.py` in a small REST API (`/forecast`, `/score`) | other systems can call it |
+| 3 | One model per asset family, fine-tuned per site | channel-independent patching already makes the model reusable across assets |
+| 4 | Streaming scorer: the burstiness score is causal and costs one fixed convolution per step | real-time alarms on cheap hardware |
+| 5 | Alert routing (email/Slack) with the gate strip attached as an explanation image | trust and adoption |
+| 6 | Feedback loop: the operator marks each alarm as real or false, and the threshold re-tunes | gets better per customer |
 
 ---
 
 ## 6. How to explain it in an interview or viva (60 seconds)
 
-> "Real-world signals like power-grid loads or server metrics are calm most of the time and
-> spike occasionally, and the spikes are what matter. Mamba-style state space models are fast and
-> great at the calm rhythm but blur out short spikes. Transformers can match a spike to similar past
-> events but are expensive. My model, SAGE-TS, measures how bursty each part of the input is with a
-> cheap wavelet score and routes each patch to the right expert: calm to Mamba, bursty to the
-> Transformer, with the two exchanging information in every layer. The same score doubles as a
-> label-free anomaly alarm. On the NAB benchmark it gives fewer false alarms than a standard z-score
-> detector. A product built on it would be a monitoring tool for energy or IT operations that
-> forecasts the normal pattern, warns when the calm is ending, and shows why."
+> "Real-world signals like power-grid loads or server metrics are usually calm, with occasional
+> bursts. SAGE-TS combines Mamba and Transformer experts with per-patch gates, and computes a causal
+> wavelet burstiness score from the lookback. The calibrated wavelet router shows that routing can
+> track burstiness, but the development-selected learned-balanced router does not consistently do
+> so, and it did not beat Transformer-only on the untouched ETTm1 holdout. The same wavelet score is
+> a separate label-free alarm; on NAB it raised fewer false alarms than a rolling z-score. The
+> evidence supports a monitoring prototype and a useful anomaly signal, not a forecasting accuracy
+> claim or an explanation guarantee."
 
 ### Questions to expect, with honest answers
 
-- **"Is it more accurate than PatchTST/DLinear?"** No, and say so. Over 3 seeds with a small model,
-  the best SAGE-TS router reaches 0.377 ± 0.001 MSE on ETTh1 against 0.378 ± 0.003 for Transformer-only,
-  and 0.293 ± 0.005 on ETTh2 against 0.296 ± 0.004. Both gaps are smaller than the seed-to-seed spread.
-  On ETTh2 most routers are worse than Transformer-only, and DLinear wins on Exchange-rate. For context,
-  the iTransformer paper (ICLR 2024, Table 10, L = 96) reports ETTh1 H = 96 MSE of 0.386 for both
-  iTransformer and DLinear, and 0.414 for PatchTST in its setup, so our baselines are in a sensible
-  range. The contribution is the benchmark, the routing analysis and the anomaly alarm, not an accuracy
-  record.
-- **"Does the router learn what you intended?"** The free learned router does not: it collapses onto
-  Mamba or inverts the mapping, on synthetic and real data alike. Two fixes do: a wavelet router whose
-  threshold is calibrated on train data (about a 50/50 split on ETTh, corr +0.92 to +0.99) and a wavelet
-  prior with a learned correction (corr stays at +0.5 or higher after training, in every seed). Correct
-  routing did not translate into better average accuracy, which is itself the honest finding.
-- **"Isn't it just a bigger model?"** It has about twice the parameters of one expert. The `random`
-  router control has the same size, so if a content router beats `random`, the gain comes from routing,
-  not from size. On average MSE they are within seed noise of each other. The one place content routing
-  shows a consistent edge is ETTh1's bursty test windows (wavelet routers 0.320 against 0.341 for
-  random), but that rests on only 72 windows.
+- **"Is it more accurate than PatchTST/DLinear?"** There is no reliable forecasting gain. The variant
+  selected on development validation scores 0.374 ± 0.002 MSE on ETTh1 against 0.373 ± 0.002 for
+  Transformer-only, and 0.291 ± 0.010 on ETTh2 against 0.292 ± 0.003. Those differences are smaller
+  than their paired seed spread. On the untouched ETTm1 holdout, selected SAGE-TS is worse:
+  0.325 ± 0.007 against 0.320 ± 0.005. DLinear remains strongest on Exchange (0.081 ± 0.006).
+  Earlier results and the verified iTransformer literature comparison are in `docs/results.md`.
+  The contribution is the benchmark, routing analysis and anomaly alarm, not an accuracy record.
+- **"Does the router learn what you intended?"** The calibrated wavelet router follows burstiness
+  mechanically, but the selected load-balanced learned router does not consistently do so: its
+  correlations are weak or negative on ETTh1, ETTh2 and Exchange. Even correct routing in the earlier
+  wavelet experiments did not yield an average accuracy gain.
+- **"Isn't it just a bigger model?"** The upgrade includes a parameter-matched SAGE-TS and a
+  parameter-matched random-router control. Their paired test differences change direction across
+  datasets and remain within seed spread; there is no evidence that the learned router beats random.
+  The parameter-matched versus full-size selected-router comparison is similarly inconclusive.
 - **"Why wavelets?"** They are cheap and causal, need no training, and measure local change at several
   time scales at once, which is the definition of a burst.
 - **"Can the alarm replace a real anomaly detector?"** It is a strong label-free baseline, not a
@@ -165,11 +169,13 @@ monitoring tools.
 
 ## 7. What would make the product claim stronger (future work)
 
-1. The full-size grids on Colab (`configs/midsem.yaml` and `configs/midsem_routers.yaml`). Seeds 1
-   and 2 of the small grid and the router fixes are done (`docs/results.md`).
+1. The full-size grids (`configs/midsem.yaml` and `configs/midsem_routers.yaml`) are being run with
+   the validation-selected training protocol; see `docs/results.md` for the upgrade experiment and
+   the final full-size results when available.
 2. A forecasting benchmark that is actually bursty (the ETT test periods are mostly calm), where
    content routing has a real chance to matter.
 3. Add a **model-based alarm**: forecast residual × burstiness. The forecaster may then catch slow
    failures that the score alone misses.
-4. A parameter-matched comparison (SAGE-TS at d_model 96 against single experts at d_model 128).
+4. The completed parameter-matched upgrade comparison did not show a reliable SAGE-TS gain; a larger
+   or better-targeted study would be needed before making a capacity-related product claim.
 5. A case study on one real asset (for example a public building's or a campus's energy meter).

@@ -5,10 +5,11 @@ listed under each section. Forecasting metrics are on the normalised scale (trai
 following the standard ETT protocol.
 
 **Status in one line:** the pipeline, baselines and benchmarks are complete and every forecasting
-number now has 3 seeds. SAGE-TS is competitive with the single-expert baselines but **not better than
-Transformer-only by more than seed noise on any dataset**, for any of its six routers. The two router
-fixes behave as intended mechanically (section 3) but do not turn that into an accuracy gain. The
-burstiness score remains a useful anomaly alarm (section 5).
+number has at least 3 seeds. The 156-run upgrade experiment selected a parameter-matched,
+load-balanced SAGE-TS with a linear path using development validation only. It is within seed noise
+of Transformer-only on the three development datasets, but is worse on held-out ETTm1. The full-size
+GPU grids are the remaining training work. The burstiness score remains a useful anomaly alarm
+(section 5).
 
 ---
 
@@ -224,7 +225,7 @@ a strong baseline signal, not a complete detector.
 
 ---
 
-## 6. What this means and what to run next (all training on Colab)
+## 6. What this means and what to run next
 
 What the project can claim now (3 seeds, small model):
 
@@ -250,10 +251,10 @@ Status of the planned experiments:
 | 1 | Seeds 1 and 2 of the small grid (`configs/cpu_full_seeds12.yaml`) | **done** (section 1) |
 | 2 | Router `wavelet_calibrated` (centre = train median) | **done**: routes about 50/50 on ETTh as intended; no accuracy gain |
 | 3 | Router `wavelet_prior` (wavelet rule + zero-initialised learned correction) | **done**: no collapse or inversion, so the load-balancing fallback is not needed; no accuracy gain |
-| 4 | Full-size `configs/midsem.yaml` (d_model 128, ETTh1/ETTm1, H = 96 and 192, 2 seeds, 43 runs) | to run on Colab |
-| 4b | Full-size companion `configs/midsem_routers.yaml` (`random` control + both router fixes, 24 runs) | to run on Colab; combine with 4 using `scripts/merge_grids.py` |
+| 4 | Full-size `configs/midsem.yaml` (d_model 128, ETTh1/ETTm1, H = 96 and 192, 2 seeds, 43 runs) | **in progress on local CUDA GPU**; selected upgrade protocol |
+| 4b | Full-size companion `configs/midsem_routers.yaml` (`random` control + both router fixes, 24 runs) | pending; combine with 4 using `scripts/merge_grids.py` |
 | 5 | Forecast on a genuinely bursty dataset (for example NAB series or electricity) | not started; the ETT test periods are mostly calm, so the hypothesis gets little chance to show |
-| 6 | **Upgrade experiment** (approved 2026-12-05): protocol sweep for all models, then SAGE-TS with a linear skip path, a parameter-matched size and a load-balanced learned router (`notebooks/colab_upgrade.ipynb`) | to run on Colab; see below |
+| 6 | **Upgrade experiment** (approved 2026-12-05): protocol sweep for all models, then SAGE-TS with a linear skip path, a parameter-matched size and a load-balanced learned router (`notebooks/colab_upgrade.ipynb`) | **done on local CUDA GPU**; analysis below |
 
 ### 6.1 Why the small grid could not separate the models, and the upgrade experiment
 
@@ -283,3 +284,73 @@ The upgrade experiment (approved by the user) addresses this without tuning on t
 
 Caveat to state in any write-up: the three design changes were motivated by looking at the earlier
 test results on the dev datasets. ETTm1 was never looked at, so it is the clean check.
+
+### 6.2 Upgrade results: validation-selected protocol and model
+
+The approved Stage A and Stage B experiments are complete. All 48 protocol-sweep runs and all 156
+upgrade-grid runs trained on the local CUDA GPU; Stage B has three seeds per model and dataset.
+Scalers were fit on train splits only, metrics below are on the normalised scale, and test results
+were not used to select either the protocol or SAGE-TS variant.
+
+**Stage A protocol selection.** The protocol was selected by the mean, across all models and dev
+datasets, of each protocol's best validation MSE divided by the best protocol's validation MSE for
+that model-dataset cell. The selected setting is `protocol_lr5e-4_do0.3`: learning rate 5e-4,
+dropout 0.3, weight decay 0.01, at most 30 epochs and patience 5. Its aggregate relative validation
+score was 1.00372; the next best was `protocol_lr5e-4_do0.1` at 1.01090. ETTm1 was excluded from
+protocol selection.
+
+**Stage B variant selection.** `sage_learned_balanced_lin_pm` (SAGE-TS with a load-balanced learned
+router and linear skip path, at parameter-matched size) had the lowest mean validation MSE across
+ETTh1, ETTh2 and Exchange. ETTm1 remained held out. The model was then evaluated on test data as
+follows; values are mean ± sample standard deviation over seeds, and paired deltas are selected
+variant minus Transformer-only (negative favours the selected variant).
+
+| Dataset | Role | Selected MSE | Selected MAE | Transformer-only MSE | Transformer-only MAE | Paired ΔMSE | Paired ΔMAE |
+|---|---|---:|---:|---:|---:|---:|---:|
+| ETTh1 | development | 0.374 ± 0.002 | 0.396 ± 0.001 | 0.373 ± 0.002 | 0.396 ± 0.000 | +0.0011 ± 0.0040 | −0.0006 ± 0.0008 |
+| ETTh2 | development | 0.291 ± 0.010 | 0.342 ± 0.008 | 0.292 ± 0.003 | 0.343 ± 0.002 | −0.0006 ± 0.0104 | −0.0003 ± 0.0093 |
+| Exchange | development | 0.084 ± 0.002 | 0.202 ± 0.002 | 0.086 ± 0.001 | 0.204 ± 0.001 | −0.0013 ± 0.0026 | −0.0016 ± 0.0024 |
+| ETTm1 | held out | 0.325 ± 0.007 | 0.364 ± 0.007 | 0.320 ± 0.005 | 0.360 ± 0.003 | +0.0055 ± 0.0036 | +0.0046 ± 0.0037 |
+
+The selected model does not establish an accuracy gain: development differences are smaller than
+their paired seed spread, while held-out ETTm1 is worse than Transformer-only. DLinear remains the
+best Exchange MSE baseline (0.081 ± 0.006). Do not add the upgraded SAGE-TS variant to the full-size
+grids because it did not improve on held-out ETTm1.
+
+**Ablations (paired ΔMSE, selected variant minus control; mean ± sample standard deviation over
+seed-paired differences).** The comparisons are not evidence of a stable win when the difference is
+within its paired spread.
+
+| Dataset | vs Transformer + linear | vs full-size learned-balanced SAGE + linear | vs parameter-matched random router |
+|---|---:|---:|---:|
+| ETTh1 | −0.0031 ± 0.0032 | −0.0022 ± 0.0056 | −0.0012 ± 0.0015 |
+| ETTh2 | −0.0013 ± 0.0036 | +0.0000 ± 0.0132 | +0.0027 ± 0.0112 |
+| Exchange | −0.0015 ± 0.0049 | +0.0018 ± 0.0018 | +0.0002 ± 0.0033 |
+| ETTm1 | +0.0023 ± 0.0070 | −0.0001 ± 0.0082 | −0.0021 ± 0.0068 |
+
+- **Is the result only from the linear path?** The selected SAGE-TS is modestly better than the
+  Transformer + linear control on the development means, but every paired difference is within
+  seed spread; it is worse on held-out ETTm1. The direct full-size `wavelet_calibrated` no-linear
+  versus linear comparison also has no consistent effect: adding the linear path changes paired
+  MSE by +0.0025 (ETTh1), +0.0012 (ETTh2), +0.0008 (Exchange), and −0.0017 (ETTm1), all within
+  paired spread. There is no reliable forecasting gain to attribute to either component.
+- **Is it only model size?** The selected parameter-matched and full-size learned-balanced models
+  are indistinguishable within paired spread on all four datasets; the sign changes by dataset.
+- **Does learned routing beat random routing?** No reliable gain is observed. The selected model's
+  paired difference against the parameter-matched random-router control changes sign across
+  datasets and is within seed spread, including on held-out ETTm1.
+
+The accompanying burst analysis is in `results/upgrade/final_small/analysis/` and splits test windows
+using the train-only 90th percentile of lookback burstiness. For the selected model, bursty/calm MSE
+is 0.3503/0.3744 on ETTh1 (72/2785 windows), 0.2404/0.3265 on ETTh2 (1147/2785), 0.1299/0.0806 on
+Exchange (111/1422), and 0.6400/0.2977 on ETTm1 (917/11425). The selected load-balanced router's
+gate-to-burstiness correlation is weak or negative on ETTh1, ETTh2 and Exchange; it did not reproduce
+the clean positive relationship of the calibrated wavelet router. The ETTm1 bursty-window error is
+also higher than its calm-window error for every model, but the selected SAGE-TS does not reduce it
+relative to Transformer-only.
+
+![Upgrade-grid burst-stratified MSE](figs/upgrade_burst_mse.png)
+
+Raw Stage A/B outputs: `results/upgrade/protocol/`, `results/upgrade/final_small/`; these are local
+git-ignored results. The full-size grids remain pending and should use the selected protocol, without
+the upgraded SAGE-TS variant.

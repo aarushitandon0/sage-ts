@@ -115,10 +115,11 @@ def _css(dark: bool) -> str:
     return css
 
 METHOD = """
-**Model.** SAGE-TS sends each 16-step input patch to a Mamba expert (calm stretches) or a
-Transformer expert (bursty stretches). A causal Haar wavelet score measures burstiness from the
-lookback only; the gate mixes the two experts per patch and per layer. The bundled checkpoint was
-trained on ETTh1 with the `wavelet_only` router, lookback 96 and horizon 96.
+**Model.** SAGE-TS mixes Mamba and Transformer experts per input patch and layer. A causal Haar
+wavelet score is computed from the lookback only and drives the separate anomaly flag. The bundled
+ETTh1 checkpoint uses a learned-balanced router, a linear skip path and parameter-matched size.
+Its learned gate is not guaranteed to follow burstiness. This variant was selected on development
+validation and did not improve over Transformer-only on held-out ETTm1.
 
 **Fleet status.** Each asset is scanned with its own threshold: the training 99th percentile for
 the ETTh1 sample, else the 99th percentile of that series' leading calibration period (15% of the
@@ -241,9 +242,10 @@ def main() -> None:
         st.markdown(f'<div class="small">{assets.meta["dataset"]} · lookback {L} · horizon {H}</div>',
                     unsafe_allow_html=True)
         with st.expander("How it works"):
-            st.markdown("Calm patches go to Mamba, bursty patches go to the Transformer. "
-                        "A fixed wavelet score decides, using the lookback only. The same score "
-                        "drives the alarm. Open the Method tab for the full explanation.")
+            st.markdown("Each patch mixes Mamba and Transformer experts. The causal wavelet score "
+                        "uses the lookback only and drives the anomaly flag; this checkpoint's "
+                        "learned-balanced gate is learned and may not align with that score. "
+                        "Open the Method tab for the full explanation.")
         st.markdown(f'<div class="theme-note">{"Dark" if dark else "Light"} theme · switch it in the ⋮ menu → Theme</div>',
                     unsafe_allow_html=True)
 

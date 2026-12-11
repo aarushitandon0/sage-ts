@@ -206,6 +206,7 @@ def test_dashboard_page_runs() -> None:
     assert not at.exception and not at.error
     assert any("Energy Monitor" in m.value for m in at.markdown)
     assert any("Fleet overview" in s.value for s in at.subheader)
+    assert any("learned-balanced gate is learned" in m.value for m in at.markdown)
     if ELECTRICITY.exists():
         at.radio[0].set_value("Sample electricity (kWh)").run()
         assert not at.exception and not at.error
