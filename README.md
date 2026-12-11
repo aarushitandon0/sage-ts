@@ -773,8 +773,19 @@ Configs are YAML files merged over defaults (`sage/utils/config.py`); unknown se
 | `grid` | datasets, models, routers, L, H, seeds, extra (list of {dataset, L, H, seeds, variants}) |
 | `synthetic` | n_series 40, n_val 6, n_test 6, series_len 4000, data_seed 0, train_stride 25, val_stride 25, test_stride 4 |
 
-Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `tiny.yaml` (CPU smoke test),
-`tiny_grid.yaml` (CPU check of the grid), `synthetic.yaml` (synthetic experiment).
+Config files:
+
+| file | purpose |
+|---|---|
+| `default.yaml` | single ETT runs |
+| `tiny.yaml`, `tiny_grid.yaml` | CPU smoke test (under 2 minutes) and CPU check of the grid |
+| `cpu_full.yaml`, `cpu_full_seeds12.yaml` | small full-data grid (ETTh1, ETTh2, Exchange), seed 0 and seeds 1-2 |
+| `router_fix.yaml` | `wavelet_calibrated` and `wavelet_prior` routers at the small-grid size |
+| `protocol_lr*_do*.yaml` | stage A of the upgrade experiment: four training protocols (lr x dropout) |
+| `final_small.yaml` | stage B of the upgrade experiment: 156 runs under the selected protocol |
+| `midsem.yaml`, `midsem_routers.yaml` | full-size grids, ETTh1/ETTm1, H = 96 and 192 (pending, GPU) |
+| `extended.yaml` | optional larger grid: five datasets plus DLinear (120 runs) |
+| `synthetic.yaml` | synthetic spike experiment |
 
 ---
 
@@ -815,7 +826,10 @@ Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `
 | `scripts/` | data download, Kaggle runner, asset export, demo figures, window counts |
 | `tests/` | 239 tests |
 | `docs/demo_script.md` | presentation script for both applications |
-| `ss/`, `docs/app_dashboard_*.png`, `docs/figs/dashboard_*.png` | screenshots and dashboard figures used in this README |
+| `docs/app_dashboard_*.png`, `docs/figs/dashboard_*.png` | dashboard screenshots and figures used in this README |
+| `docs/app_plan.md` | dashboard design, definitions, limits and screenshots |
+| `.streamlit/config.toml` | dashboard theme (light and dark palettes) and minimal toolbar |
+| `ss/` | screenshots of the earlier research demo (tiny checkpoint), kept for reference |
 
 Outputs (git-ignored): `results/results.csv`, `results/ckpt/<run_id>/{best.pt,last.pt,meta.json,history.json}`,
 `results/tables.md`, `results/tables.tex`, `results/figs/`.
