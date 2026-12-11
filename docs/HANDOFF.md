@@ -40,7 +40,24 @@ The application layer is now separate from the research code and the old demo:
   wastage indicators. No Streamlit import, so it is unit tested.
 - `app/energy_plots.py`: dashboard figures. `app/assets/electricity_sample.csv`: 960 real hourly kWh rows
   for four clients. `.streamlit/config.toml`: light theme.
-- `scripts/prepare_uci_electricity.py`: converts UCI `LD2011_2014.txt` to a dashboard CSV.
+- `app/energy_value.py` (added 2026-12-11, second pass): business layer. Cost (editable ₹/kWh tariff), carbon
+  (editable kg CO₂/kWh grid factor), kWh vs kW meter units, forecast outlook for the next horizon, ranked
+  plain-English action items with an estimated monthly saving, and a downloadable Markdown energy report.
+  The dashboard now opens on the electricity sample and has an **Action Center** tab first. Tests:
+  `tests/test_energy_value.py`. Savings use stated assumptions (25% of off-hours load above base is
+  avoidable; base load can drop 10%).
+- `app/hybrid_core.py` (added 2026-12-12): Hybrid Engine tab. Per-step routing timeline, gate vs burstiness
+  stats, rolling-origin backtest on the focused asset (WAPE overall / calm / bursty, CPU latency, params, with a
+  repeat-last-day reference), P10-P90 band from backtest residuals, demand-limit breaches. The dashboard can
+  switch between two SAGE-TS checkpoints: the burst-aware `wavelet_calibrated` ETTh1 seed-0 run from
+  `results/colab/cpu_full_all` (weights only, `app/assets/sage_burst_aware`, registered under `variants` in
+  `app/app_config.yaml`; default) and the validation-selected learned-balanced model. Tests:
+  `tests/test_hybrid_core.py`. On the electricity sample, client_009, the backtest WAPE is Transformer-only
+  21.4%, SAGE learned-balanced 21.8%, SAGE burst-aware 22.2%, Mamba-only 22.6%, repeat-last-day 24.9%.
+- `scripts/prepare_uci_electricity.py`: converts UCI `LD2011_2014.txt` to a dashboard CSV. **Fixed 2026-12-11:**
+  UCI values are kW per 15 minutes, so readings are now divided by 4 (kWh) before hourly summing; earlier
+  outputs were 4x too high. `test_uci_converter` was updated with the user's approval (6.0 → 1.5 kWh). The
+  bundled `electricity_sample.csv` comes from the hourly benchmark file and is not affected.
 - `tests/test_energy_core.py`: 20 tests, including AppTest runs of the dashboard on ETTh1 and electricity.
 - `docs/app_plan.md`: design, definitions, limits and screenshots (`docs/app_dashboard_dark.png`,
   `docs/app_dashboard_dark_trend.png`, `docs/app_dashboard_light.png`,

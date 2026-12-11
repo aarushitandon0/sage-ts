@@ -95,11 +95,10 @@ The old demo is still served by `app/streamlit_app.py`.
 
 ## 6. Screenshots
 
-Retaken after exporting the validation-selected Stage B checkpoint. They are illustrative dashboard
-screens, not forecasting evidence; the checkpoint's learned-balanced gate is not a validated
-burstiness explanation.
+Retaken on 2026-12-12 after the dashboard redesign (electricity sample, burst-aware router). They are
+illustrative dashboard screens, not forecasting evidence.
 
-Fleet overview, light theme (ETTh1, one status chip and one sparkline per asset):
+Fleet overview, light theme (portfolio header, feature overview, fleet table, KPI cards):
 
 ![Fleet overview, light](app_dashboard_light.png)
 
@@ -107,13 +106,20 @@ Fleet overview, dark theme:
 
 ![Fleet overview, dark](app_dashboard_dark.png)
 
-Selected asset trend and alarm events, light theme:
+Selected site trend and alarm events, light theme:
 
 ![Trend, light](app_dashboard_light_trend.png)
 
-Selected asset trend and alarm events, dark theme:
+Selected site trend and alarm events, dark theme:
 
 ![Trend, dark](app_dashboard_dark_trend.png)
+
+Action Center (ranked actions with estimated savings) and Hybrid Engine (architecture, routing timeline,
+gate vs burstiness, backtest leaderboard):
+
+![Action Center](app_dashboard_action.png)
+
+![Hybrid Engine](app_dashboard_hybrid.png)
 
 ## 7. Next frontend steps
 

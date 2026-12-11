@@ -1,54 +1,82 @@
-# SAGE-TS
+# SAGE-TS: burst-aware hybrid forecasting for energy monitoring
 
 SAGE-TS is a time series forecaster that routes input patches between two sequence experts:
 
-- a **Mamba** expert (selective state space model) intended for calm segments, and
-- a **Transformer** expert (multi-head self-attention) intended for bursty segments.
+- a **Mamba** expert (selective state space model), intended for calm segments, and
+- a **Transformer** expert (multi-head self-attention), intended for bursty segments.
 
 The routing decision is made from the **content** of the input window, using a causal Haar wavelet
 **burstiness score**, and not from the sequence length. The two experts exchange information through
-cross-attention inside every layer. The same burstiness score can also be used to flag anomalies.
+cross-attention inside every layer. The same burstiness score is also used as a label-free anomaly alarm.
 
-This repository is the mid-semester scope of the project: synthetic spike experiments, real ETT
-benchmarks, baselines, ablations over the router type, figures, tables and a small demo app.
-See `CLAUDE.md` for the scope and the hard rules the code follows.
+The model is deployed in an **energy monitoring application**, which addresses the problem statement
+agreed for the project:
+
+> *Commercial buildings, colleges and small businesses often struggle to identify abnormal electricity
+> consumption, predict energy requirements and detect potential energy wastage.* The proposed system
+> analyses historical consumption, forecasts future demand and detects unusual consumption patterns,
+> and presents forecasts, anomaly alerts, consumption reports and wastage indicators in a web dashboard.
+> Data: ETT (Electricity Transformer Temperature) and the UCI Electricity Load Diagrams.
+
+The repository therefore has two layers:
+
+1. **Research layer** (`sage/`, `experiments/`, `configs/`): the model, baselines, data pipeline, training
+   and evaluation on ETTh1/ETTh2/ETTm1/Exchange, a synthetic spike study and a labelled anomaly benchmark (NAB).
+2. **Application layer** (`app/`): a Streamlit dashboard that applies the trained checkpoints to meter data
+   and turns forecasts and alarms into costs, carbon figures and ranked actions.
+
+See `CLAUDE.md` for the scope and the rules the code follows, and [`docs/HANDOFF.md`](docs/HANDOFF.md) for the
+current state of the work.
 
 ## Status (read this first)
 
-- **What this is for (product view):** see [`docs/product.md`](docs/product.md): use cases, the
-  "why Mamba + Transformer" explanation, a product concept and a 60-second pitch.
-- **All results in one place:** [`docs/results.md`](docs/results.md): full-data grid on ETTh1/ETTh2/Exchange
-  (9 models and routers, 3 seeds, 81 runs trained on a Colab T4), burst-stratified evaluation, router
-  diagnostics, the synthetic spike experiment (3 seeds) and the NAB anomaly benchmark.
-- **Headline:** SAGE-TS is competitive but not better than the Transformer-only baseline by more than
-  seed noise, with any router (3 seeds, small model). The free learned router collapses or inverts the
-  intended routing. The two router fixes (`wavelet_calibrated`, `wavelet_prior`) route by burstiness as
-  designed, but that does not improve average accuracy. The burstiness score is a good label-free
-  anomaly alarm (NAB: best F1, about 30% fewer false alarms than a rolling z-score).
-- Code, tests and tooling are complete (`pytest`; see section 10 for the count).
-- Datasets: ETTh1, ETTh2, ETTm1, ETTm2, Weather, Exchange-rate, Electricity, Traffic, ILI (standard
-  long-term-forecasting splits) and the labelled NAB realKnownCause anomaly series.
-- Training happens on Colab ([`notebooks/colab_sage_ts.ipynb`](notebooks/colab_sage_ts.ipynb)). The
-  current numbers use the small `configs/cpu_full.yaml` model (seeds 0 to 2, plus `configs/router_fix.yaml`).
-  Next: the full-size `configs/midsem.yaml` and its companion `configs/midsem_routers.yaml`; combine
-  the result folders with `scripts/merge_grids.py`.
-- The demo app assets in `app/assets/` come from the real ETTh1 checkpoints (SAGE-TS wavelet-only router,
-  test MSE 0.375). The screenshots below are older and were taken with the tiny smoke-test checkpoint.
+- **Results:** [`docs/results.md`](docs/results.md) holds every number, with the raw files each comes from:
+  the 81-run small grid (9 models and routers, 3 seeds, ETTh1/ETTh2/Exchange), burst-stratified evaluation,
+  router diagnostics, the synthetic spike experiment, the NAB anomaly benchmark and the upgrade experiment.
+- **Forecasting accuracy.** SAGE-TS is competitive with, but not better than, the Transformer-only
+  (PatchTST-style) baseline by more than seed variation. In the upgrade experiment (48 protocol-sweep runs,
+  156 model runs) the variant selected on development validation, `sage_learned_balanced_lin_pm`, obtained
+  normalised MSE 0.374 ± 0.002 on ETTh1 (Transformer-only 0.373 ± 0.002), 0.291 ± 0.010 on ETTh2 (0.292 ± 0.003)
+  and 0.084 ± 0.002 on Exchange (0.086 ± 0.001), and 0.325 ± 0.007 on the held-out ETTm1 (0.320 ± 0.005).
+  Our ETTh1/ETTh2 numbers are in the range of published results at the same lookback (section 1 of the
+  results file; setups differ, so this is a sanity check, not a head-to-head comparison).
+- **Routing.** A freely learned router does not discover burstiness: it collapses onto one expert or
+  inverts the intended mapping. Anchoring the gate to the wavelet score (`wavelet_calibrated`) produces the
+  intended routing (gate-burstiness correlation +0.92 to +0.99 on ETTh) and the best mean ETTh1 MSE of the
+  small grid (0.377 ± 0.002), and, on the 72 bursty ETTh1 test windows, 0.320 against 0.365 for Transformer-only.
+- **Anomaly detection.** On the labelled NAB realKnownCause benchmark, the burstiness score has the best
+  event F1 (0.283) and PR-AUC (0.142) of the three causal detectors and about 30% fewer false alarms than a
+  rolling z-score (1.78 against 2.54 per 1,000 steps). This is the clearest positive result of the project.
+- **Application.** The energy dashboard (`app/dashboard.py`) is complete: fleet monitoring, ranked action
+  items with cost estimates, a hybrid-model inspection tab, forecasts with uncertainty bands, a demand-limit
+  check, alerts, consumption reports and wastage indicators (section 6). In a rolling backtest on four real
+  electricity meters, the deep models (trained on ETTh1, not retrained) improve on a repeat-last-day reference
+  on three sites; SAGE-TS is the most accurate model on one site and within about half a percentage point of
+  the best deep model on the others.
+- **Tests:** 239 passed (full `pytest -q`, about 5 minutes on CPU).
+- **Remaining work:** the full-size GPU grids (`configs/midsem.yaml`, 43 runs, and
+  `configs/midsem_routers.yaml`, 24 runs; H = 96 and 192 on ETTh1/ETTm1) and an electricity-trained checkpoint
+  for the dashboard.
 
-## Demo app screenshots
+## Energy dashboard
 
-The Streamlit app running on CPU with the tiny checkpoint (ETTh1, channel OT). Left: sidebar with the
-explanation of the gate, data source, channel, window start, anomaly threshold and baseline toggle.
+![Energy dashboard: portfolio header, feature overview, fleet table and cost KPIs](docs/app_dashboard_overview.png)
 
-![Forecast view: input, flagged steps, truth, sage_learned, mamba_only and transformer_only](ss/2.png)
+Hybrid Engine tab, on a real electricity meter (Site C, `client_009`). Each reading is coloured by the expert
+that processed it (blue: Mamba, orange: Transformer); the strips below show the gate per layer and the
+wavelet burstiness:
 
-The burstiness heat strip, the flagged steps, the per-layer gate strip and the per-window error table:
+![Routing timeline](docs/figs/dashboard_routing_timeline.png)
 
-![Burstiness, flagged steps, gate strip and window error table](ss/1.png)
+Gate against patch burstiness for the two SAGE-TS checkpoints on the same meter. The burst-aware router
+follows the score (correlation +1.00 at two decimals); the validation-selected learned router does not (−0.22):
 
-Because the checkpoint is barely trained, all three models miss the dip in the truth in the first
-screenshot and the gates sit in a narrow middle range. That is a property of this tiny checkpoint,
-not of the method.
+![Gate vs burstiness](docs/figs/dashboard_gate_vs_burst.png)
+
+Forecast for the 96 hours after the last reading, with the P10–P90 band from the model's own backtest errors
+and a contracted-demand limit (breaches in red):
+
+![Forecast outlook](docs/figs/dashboard_outlook.png)
 
 ---
 
@@ -73,24 +101,24 @@ pip install -r requirements.txt && pip install -e .
 python scripts/download_data.py --all          # add --include-large for electricity and traffic
 ```
 
-### 2. Run the demo app (frontend and backend)
+### 2. Run the applications (frontend and backend)
 
-The app is a single Streamlit process. There is no separate API server: Streamlit serves the web page
-(frontend) and runs the PyTorch model inside the same Python process (backend), on CPU, offline. One
-command starts both.
+Each app is a single Streamlit process. There is no separate API server: Streamlit serves the web page
+(frontend) and runs the PyTorch models inside the same Python process (backend), on CPU, offline.
 
 ```powershell
-.venv\Scripts\python -m streamlit run app/streamlit_app.py
+.venv\Scripts\python -m streamlit run app/dashboard.py        # energy monitoring dashboard (main application)
+.venv\Scripts\python -m streamlit run app/streamlit_app.py    # single-window research demo (gates per patch)
 ```
 
-Then open http://localhost:8501. Useful variants:
+Then open http://localhost:8501. The first load takes 10 to 20 seconds while the checkpoints load. Useful variants:
 
 ```powershell
-# fixed port, no browser auto-open, headless (server only)
-.venv\Scripts\python -m streamlit run app/streamlit_app.py --server.port 8501 --server.headless true
+# fixed port, no browser auto-open, local machine only
+.venv\Scripts\python -m streamlit run app/dashboard.py --server.port 8501 --server.headless true --server.address localhost
 
 # reachable from other machines on the network
-.venv\Scripts\python -m streamlit run app/streamlit_app.py --server.address 0.0.0.0
+.venv\Scripts\python -m streamlit run app/dashboard.py --server.address 0.0.0.0
 ```
 
 Stop it with Ctrl+C in the terminal. Health check (backend up): `curl http://localhost:8501/_stcore/health`
@@ -109,7 +137,7 @@ The app needs the files in `app/assets/`. They are created by:
 ### 3. Reproduce the CPU checks
 
 ```powershell
-.venv\Scripts\python -m pytest -q                                                   # 194 tests (about 3 to 6 min on a 12-core CPU)
+.venv\Scripts\python -m pytest -q                                                   # 239 tests (about 5 min on CPU)
 .venv\Scripts\python experiments/train.py --config configs/tiny.yaml --dataset ETTh1 --model mamba   # tiny end-to-end run
 .venv\Scripts\python experiments/run_grid.py --config configs/tiny_grid.yaml --results-dir results/tiny_grid --device cpu
 .venv\Scripts\python experiments/make_tables.py --csv results/tiny_grid/results.csv
@@ -485,6 +513,13 @@ d_model 64, 2 layers, 8 epochs, patience 3, seeds 0 to 2).
 | mid-sem hyperparameters | d_model 128, n_layers 2, d_ff 256, n_heads 8, dropout 0.1, patch 16, stride 8, batch 32, max 20 epochs |
 | seeds | python, numpy, torch (CPU and CUDA) all seeded; same split code for all models |
 
+**Protocol selected by the upgrade experiment.** In the first grids every deep model peaked on validation
+within the first one or two epochs, so a protocol sweep (learning rate x dropout, identical for all models)
+was run and the protocol was chosen by validation MSE averaged over all models, never by test error. The
+selected protocol is lr 5e-4, dropout 0.3, weight decay 0.01, at most 30 epochs, early-stopping patience 5
+(`results/upgrade/protocol/selected_protocol.json`, applied with `run_grid.py --protocol`). The pending
+full-size grids use it.
+
 Checkpoints: `best.pt` (best val MSE) and `last.pt` (every epoch, includes optimiser, scheduler, epoch,
 best value, patience counter, history and RNG state) so a run resumes exactly. Per-epoch `sec_per_epoch`
 and peak memory are recorded (CUDA allocator peak on GPU, process peak RSS on CPU).
@@ -568,33 +603,144 @@ checkpoint they do not; check this on the real checkpoints before using the figu
 
 ---
 
-## 6. Demo app
+## 6. Applications
+
+Two Streamlit applications share the exported checkpoints in `app/assets/`. Both run offline on a CPU.
+
+### 6.1 Energy monitoring dashboard (`app/dashboard.py`)
+
+The dashboard is the end product defined in the problem statement. Its logic is split into modules that do
+not import Streamlit, so each is unit tested:
+
+| module | responsibility |
+|---|---|
+| `app/energy_core.py` | CSV ingestion and validation, sampling-period inference, windowed forecasts, causal alarm events, consumption statistics and reports, wastage indicators, fleet summary |
+| `app/energy_value.py` | conversion of readings to kWh, cost and carbon, week-over-week change, forecast outlook, ranked action items with estimated savings, Markdown report |
+| `app/hybrid_core.py` | routing timeline, routing statistics, rolling-origin backtest, prediction band, demand-limit breaches |
+| `app/energy_plots.py` | all dashboard figures (light and dark palettes) |
+| `app/dashboard.py` | page layout and interaction only |
+
+**Data sources.** (i) A sample of real hourly consumption (kWh) for four anonymous clients of the
+UCI Electricity Load Diagrams (the 321-client benchmark file, 960 hours from 1 July 2016), shown as
+Sites A to D; (ii) an ETTh1 excerpt (transformer load and oil temperature); (iii) any uploaded CSV with an
+optional date column and one numeric column per meter. `scripts/prepare_uci_electricity.py` converts the raw
+UCI file (15-minute kW readings) to hourly kWh by dividing each reading by four before summing.
+
+**Features.** The page opens with a list of the eight features below, and each tab starts with a short
+statement of what it shows and how to use it.
+
+1. **Fleet monitoring.** Every meter is scanned with the causal wavelet alarm (threshold: 99th percentile of
+   the first 15% of the series, which is then not scored). A site is an *open alert* if an alarm event ended
+   in the last 48 hours, *watch* if one ended in the last 7 days or its wastage risk is high, otherwise
+   *normal*. The table lists energy in the last 7 days, change against the previous 7 days, projected
+   monthly bill, wastage risk and time since the last alarm.
+2. **Cost and carbon.** Readings are converted to energy (kWh per reading, or kW × sampling period) and then
+   to cost (editable tariff, default ₹8/kWh) and carbon (editable grid factor, default 0.71 kg CO₂/kWh).
+3. **Action Center.** Converts the analysis into ranked action items. Each large alarm event is compared with
+   the median load at the same hour and day type (weekday/weekend), so the item can state, for example,
+   "3.9× the usual for a Tuesday at 07:00", the extra energy and its cost. Wastage indicators produce items
+   with an estimated monthly saving under stated assumptions (25% of off-hours load above the base load is
+   avoidable; the base load can be reduced by 10%). A one-page Markdown report can be downloaded.
+4. **Hybrid forecasting.** The selected SAGE-TS checkpoint forecasts the 96 hours after the last reading. The
+   forecast is priced, its peak time is reported, and a P10–P90 band is formed from the 10th and 90th
+   percentiles of the same model's residuals in a rolling backtest on the same meter (no look-ahead).
+5. **Demand-limit guard.** If a contracted maximum demand is entered, forecast steps above it are marked and
+   produce a high-priority action item.
+6. **Anomaly alerts.** The per-step burstiness score, its threshold (adjustable sensitivity) and the table of
+   alarm events (steps less than one day apart form one event).
+7. **Consumption and wastage.** Load statistics, daily totals, mean weekday and weekend profiles by hour, and
+   a 0–100 wastage risk from three ratios: off-hours to working-hours load, base load (5th percentile) to
+   mean, and peak to mean.
+8. **Model transparency (Hybrid Engine tab).**
+   - *Routing timeline:* the series is cut into consecutive lookback windows; each patch gate is mapped back
+     to the time steps it covers and averaged where patches overlap.
+   - *Routing statistics:* share of patches with g > 0.5, mean gate on the burstiest 10% and on the calmer
+     half of the patches, and the Pearson correlation between log(1 + burstiness) and g.
+   - *Leaderboard:* a rolling-origin backtest on the focused meter (one 96-step forecast per day) of both
+     SAGE-TS checkpoints, Mamba-only, Transformer-only and a seasonal-naive reference that repeats the last
+     day. The error is WAPE (sum of absolute errors divided by the sum of actual values), reported overall and
+     separately for calm and bursty windows (top 10% of lookback burstiness), with CPU latency per forecast and
+     parameter count.
+
+**Model choice in the dashboard.** The sidebar switches between two trained SAGE-TS checkpoints with the same
+lookback (96) and horizon (96):
+
+- *Burst-aware* (default): the ETTh1 `wavelet_calibrated` run, seed 0, from the 3-seed small grid
+  (`app/assets/sage_burst_aware`, weights only, registered under `variants` in `app/app_config.yaml`).
+- *Validation-selected*: the upgrade experiment's `sage_learned_balanced_lin_pm`, ETTh1 seed 0
+  (`app/assets/sage_ts`).
+
+Example backtest on Site C (`client_009`, 33 rolling windows), as displayed by the dashboard:
+
+| model | WAPE all | WAPE calm | WAPE bursty | CPU ms / forecast | parameters |
+|---|---|---|---|---|---|
+| Transformer-only | 21.4% | 21.3% | 22.1% | 1.7 | 136k |
+| SAGE-TS, validation-selected | 21.8% | 21.9% | 21.4% | 4.7 | 167k |
+| SAGE-TS, burst-aware | 22.2% | 22.1% | 23.1% | 5.3 | 268k |
+| Mamba-only | 22.6% | 22.5% | 23.1% | 3.1 | 168k |
+| Repeat last day | 24.9% | 25.0% | 24.2% | – | – |
+
+WAPE (%) of the same backtest on all four sample sites:
+
+| site | Transformer-only | SAGE-TS validation-selected | SAGE-TS burst-aware | Mamba-only | repeat last day |
+|---|---|---|---|---|---|
+| A (`client_000`) | **38.4** | 38.9 | 38.7 | 39.1 | 44.0 |
+| B (`client_005`) | 12.6 | 12.8 | 12.9 | 13.2 | **11.4** |
+| C (`client_009`) | **21.4** | 21.8 | 22.2 | 22.6 | 24.9 |
+| D (`client_020`) | 16.2 | **15.3** | 16.2 | 15.6 | 17.1 |
+
+The deep models improve on the seasonal-naive reference on three of the four sites. On Site B, whose
+consumption repeats an almost identical daily cycle, repeating the previous day is more accurate than every
+model; this is expected for checkpoints trained on ETTh1 and applied without retraining. The differences
+between the deep models are about one percentage point; SAGE-TS is the most accurate model on Site D and
+Transformer-only on Sites A and C. These observations are consistent with the benchmark results. Latency is
+measured live and varies with machine load (between about 2 and 40 ms per forecast in our sessions).
+
+![Backtest leaderboard](docs/figs/dashboard_leaderboard.png)
+
+**Limits.** All checkpoints were trained on ETTh1 and are applied to meter data without retraining (transfer).
+Savings are estimates for prioritisation, not measured savings. Single-window errors in the Forecast tab are
+anecdotal; the benchmark metrics are those in `docs/results.md`.
+
+**Screenshots.** Fleet overview in the light and dark themes, the Trend tab, the Action Center and the
+Hybrid Engine tab (all on the electricity sample):
+
+![Fleet overview, light](docs/app_dashboard_light.png)
+
+![Trend tab, dark](docs/app_dashboard_dark_trend.png)
+
+![Action Center](docs/app_dashboard_action.png)
+
+![Hybrid Engine](docs/app_dashboard_hybrid.png)
+
+A specific tab can be opened directly with the `tab` URL parameter, for example
+`http://localhost:8501/?tab=hybrid` (`action`, `hybrid`, `trend`, `forecast`, `alerts`, `consumption`,
+`wastage`, `method`). This is convenient for presentations and for automated screenshots.
+
+### 6.2 Single-window research demo (`app/streamlit_app.py`)
 
 Files: `app/streamlit_app.py` (page), `app/demo_core.py` (logic, no Streamlit dependency, unit tested),
-`app/app_config.yaml` (checkpoint paths), `app/assets/` (exported files), `docs/demo_script.md` (6-step
-presentation walkthrough).
+`app/app_config.yaml` (checkpoint paths), `docs/demo_script.md` (presentation walkthrough for both apps).
 
-Features:
 - Choose the sample ETTh1 window or upload an ETT-format CSV; pick the channel and the window start.
-- Shows the input, the sage_ts forecast (and optionally mamba_only and transformer_only if their
-  checkpoints exist) against the truth when L + H rows are available, in raw units.
+- Shows the input, the SAGE-TS forecast (and Mamba-only and Transformer-only) against the truth when
+  L + H rows are available, in raw units.
 - Shows the per-patch burstiness strip, the flagged steps and the per-layer gate strips.
 - Threshold slider for the anomaly flag (default: the train 99th percentile for that channel).
-- Sidebar text explaining the gate.
 - Window error table (MSE and MAE on the normalised scale, all channels).
-- The model load is cached (`st.cache_resource`), so it loads once per server process.
 
 Input handling: raw values are scaled with the **training** scaler saved in `app/assets/scaler.json`. Only
 the `L` lookback rows are passed to the model. The horizon rows are used only for scoring and plotting.
-This is covered by a test that changes future rows and checks the forecast and burstiness are unchanged.
+This is covered by tests that change future rows and check that the forecast and burstiness are unchanged
+(for both applications and for the backtest).
 
 Clear error messages are shown for: unreadable or empty CSV, missing columns (lists which), non-numeric
-values, NaN or infinite values, and fewer rows than the lookback. Between L and L + H - 1 rows the forecast
-is shown without truth. Expected CSV header: optional `date`, then `HUFL, HULL, MUFL, MULL, LUFL, LULL, OT`.
+values, NaN or infinite values, and fewer rows than the lookback. Expected header for the research demo:
+optional `date`, then `HUFL, HULL, MUFL, MULL, LUFL, LULL, OT`.
 
 `scripts/export_demo_assets.py` writes into `app/assets/`: slim checkpoints (weights only) with
 `meta.json` per model, `scaler.json` (train mean and scale), `thresholds.json` (per-channel train 99th
-percentile) and `sample_window.csv` (480 raw test-split rows). It requires ETTh1, L = 96, H = 96 runs.
+percentile) and `sample_window.csv` (raw test-split rows). It requires ETTh1, L = 96, H = 96 runs.
 
 ---
 
@@ -663,11 +809,13 @@ Config files: `default.yaml` (single ETT runs), `midsem.yaml` (the full grid), `
 | `sage/utils/labels.py` | table labels with variant tags (`_lin`, `_pm`): names, order, colours |
 | `notebooks/colab_upgrade.ipynb` | Colab notebook for the upgrade experiment (stage A + stage B) |
 | `experiments/synthetic_experiment.py` | synthetic spike experiment |
-| `app/` | Streamlit demo |
+| `app/dashboard.py` | energy monitoring dashboard (layout and interaction) |
+| `app/energy_core.py`, `energy_value.py`, `hybrid_core.py`, `energy_plots.py` | dashboard logic: ingestion, alarms, reports, wastage; cost, carbon, actions, report; routing, backtest, bands; figures |
+| `app/streamlit_app.py`, `demo_core.py`, `app_config.yaml`, `assets/` | single-window research demo, shared asset loader, checkpoint paths, exported checkpoints and samples |
 | `scripts/` | data download, Kaggle runner, asset export, demo figures, window counts |
-| `tests/` | 194 tests |
-| `docs/demo_script.md` | 6-step presentation script |
-| `ss/` | app screenshots used in this README |
+| `tests/` | 239 tests |
+| `docs/demo_script.md` | presentation script for both applications |
+| `ss/`, `docs/app_dashboard_*.png`, `docs/figs/dashboard_*.png` | screenshots and dashboard figures used in this README |
 
 Outputs (git-ignored): `results/results.csv`, `results/ckpt/<run_id>/{best.pt,last.pt,meta.json,history.json}`,
 `results/tables.md`, `results/tables.tex`, `results/figs/`.
@@ -676,11 +824,14 @@ Outputs (git-ignored): `results/results.csv`, `results/ckpt/<run_id>/{best.pt,la
 
 ## 10. Tests
 
-`pytest` runs 194 tests covering the wavelet filters and causality, RevIN, patching, data borders and
+`pytest` runs 239 tests covering the wavelet filters and causality, RevIN, patching, data borders and
 scaler, synthetic generators, metrics, baselines, SAGE-TS routers and gradients, the trainer and resume,
 the grid (expansion to 43 runs, filter, csv append and skip, real `run_one` plus resume), the table
 renderer (bold placement, mean +/- std), the analysis helpers, all five figures at 300 dpi, the demo core
-(every error message, no horizon leakage) and the Streamlit page via Streamlit's `AppTest`. Tests that need
+(every error message, no horizon leakage), the dashboard modules (unit conversion, cost and monthly
+projection, week-over-week change, action items, report, routing timeline and statistics, backtest without
+look-ahead, prediction band, demand breaches, the UCI kW-to-kWh conversion) and both Streamlit pages via
+Streamlit's `AppTest`, including source and router switches. Tests that need
 `data/raw/*.csv` skip themselves if the data has not been downloaded. Run `python scripts/download_data.py`
 first for the full set.
 
@@ -697,7 +848,14 @@ first for the full set.
   They exist as controls.
 - pandas 2.2.3 and matplotlib 3.9.2 are pinned because newer wheels were blocked by Windows Smart App
   Control on the development machine.
-- SAGE-TS has roughly twice the parameters of a single-expert baseline; a parameter-matched comparison is
-  not part of the mid-sem scope.
+- At equal width SAGE-TS has roughly twice the parameters of a single-expert baseline. The upgrade experiment
+  added a parameter-matched variant (`pm`, d_model 48, 167k parameters against Mamba-only's 168k); it did not
+  change the conclusion that SAGE-TS is within seed variation of Transformer-only.
+- The soft gate mixes both experts on every patch, so SAGE-TS runs both and is slower than either single
+  expert (in one measurement on the presentation laptop: about 5 ms per single-channel forecast, against
+  1.7 ms for Transformer-only and 3.1 ms for Mamba-only). Routing does not save computation in the current
+  implementation.
+- The dashboard checkpoints were trained on ETTh1; their forecasts on electricity meters are a transfer result.
+  An electricity-trained checkpoint is future work.
 - The Kaggle script only preserves progress across sessions if `results/` survives (saved notebook version
   or persistent directory).

@@ -3,6 +3,8 @@ checkpoint: app/assets/sage_ts            # run dir: best.pt + meta.json (traine
 baselines:                                # optional; shown only if the directory exists
   mamba_only: app/assets/mamba_only
   transformer_only: app/assets/transformer_only
+variants:                                 # optional extra SAGE-TS routers, selectable in the dashboard
+  sage_wavelet_calibrated: app/assets/sage_burst_aware   # ETTh1 cpu_full_all seed 0 (docs/results.md, section 1)
 sample_csv: app/assets/sample_window.csv  # raw-unit ETTh1 excerpt (test split)
 scaler: app/assets/scaler.json            # train-split mean/scale used at training time
 thresholds: app/assets/thresholds.json    # per-channel train 99th-percentile burstiness

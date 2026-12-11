@@ -1,14 +1,16 @@
 """Convert the UCI Electricity Load Diagrams 2011-2014 file into a dashboard-ready CSV.
 
 The UCI release is a semicolon-separated text file with decimal commas: one timestamp column
-(15-minute steps) and 370 client columns (kWh per 15 minutes). Download it from
+(15-minute steps) and 370 client columns (kW averaged over each 15 minutes; the UCI page says to
+divide by 4 for kWh). Download it from
 https://archive.ics.uci.edu/dataset/321/electricityloaddiagrams20112014 (LD2011_2014.txt) and run:
 
     python scripts/prepare_uci_electricity.py --input data/raw/LD2011_2014.txt \
         --out data/raw/uci_electricity.csv --clients all --aggregate
 
 The output has a ``date`` column and one column per selected client (or a single ``total``
-column with ``--aggregate``). Values are summed to hourly kWh by default, which matches the
+column with ``--aggregate``). Readings are converted to kWh (kW / 4) and summed to hourly kWh by
+default, which matches the
 dashboard's hourly frequency and a 96-step lookback of four days.
 """
 
@@ -53,9 +55,14 @@ def select_clients(df: pd.DataFrame, clients: str | None, first: int | None) -> 
     return df
 
 
+def to_kwh(df: pd.DataFrame) -> pd.DataFrame:
+    """Convert 15-minute average-power readings (kW) to energy per reading (kWh = kW x 0.25 h)."""
+    return df / 4.0
+
+
 def to_hourly(df: pd.DataFrame) -> pd.DataFrame:
-    """Sum 15-minute readings into hourly totals (kWh per hour)."""
-    return df.resample("h").sum()
+    """Convert 15-minute kW readings to hourly energy totals (kWh per hour)."""
+    return to_kwh(df).resample("h").sum()
 
 
 def main() -> None:
@@ -74,8 +81,7 @@ def main() -> None:
     df = select_clients(df, args.clients, args.first)
     if args.aggregate:
         df = pd.DataFrame({"total": df.sum(axis=1)})
-    if args.freq == "hourly":
-        df = to_hourly(df)
+    df = to_hourly(df) if args.freq == "hourly" else to_kwh(df)
     out = df.reset_index().rename(columns={df.index.name or "index": "date"})
     out.columns = ["date", *list(df.columns)]
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)

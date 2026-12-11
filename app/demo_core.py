@@ -40,6 +40,8 @@ class Assets:
     thresholds: dict[str, float]
     sample: pd.DataFrame
     baseline_notes: list[str] = field(default_factory=list)
+    variants: dict[str, object] = field(default_factory=dict)   # label -> extra SAGE-TS model
+    variant_meta: dict[str, dict] = field(default_factory=dict)
 
     @property
     def L(self) -> int:
@@ -66,7 +68,8 @@ def load_assets(config_path: str | Path = REPO_ROOT / "app" / "app_config.yaml")
     """Load the checkpoint(s), scaler, thresholds and sample data named in the app config (CPU only).
 
     Args:
-        config_path: YAML with ``checkpoint``, ``baselines``, ``sample_csv``, ``scaler``, ``thresholds``.
+        config_path: YAML with ``checkpoint``, ``baselines``, ``sample_csv``, ``scaler``, ``thresholds``
+            and optional ``variants`` (extra SAGE-TS checkpoints with the same L/H).
 
     Returns:
         :class:`Assets`.
@@ -90,11 +93,21 @@ def load_assets(config_path: str | Path = REPO_ROOT / "app" / "app_config.yaml")
                 baselines[name] = model
             else:
                 notes.append(f"{name}: L/H differ from the sage_ts checkpoint, skipped")
+    variants, variant_meta = {}, {}
+    for name, p in (cfg.get("variants") or {}).items():
+        p = _resolve(p)
+        if (p / "best.pt").exists():
+            model, vmeta = load_run_model(p, "cpu")
+            if vmeta["model"] == "sage_ts" and (vmeta["L"], vmeta["H"]) == (meta["L"], meta["H"]):
+                variants[name], variant_meta[name] = model, vmeta
+            else:
+                notes.append(f"{name}: not a sage_ts run with the same L/H, skipped")
     sc = json.loads(_resolve(cfg["scaler"]).read_text())
     return Assets(
         sage=sage, meta=meta, baselines=baselines, columns=sc["columns"], mean=np.array(sc["mean"]),
         scale=np.array(sc["scale"]), thresholds=json.loads(_resolve(cfg["thresholds"]).read_text()),
         sample=pd.read_csv(_resolve(cfg["sample_csv"])), baseline_notes=notes,
+        variants=variants, variant_meta=variant_meta,
     )
 
 

@@ -80,6 +80,7 @@ class ChannelSummary:
     wastage_level: str
     status: str
     recent: list[float]
+    last_alarm_step: int | None = None   # row index where the most recent alarm event ends
 
 
 @dataclass
@@ -340,6 +341,7 @@ def summarize_channels(
             alarms=alerts.n_events, alarm_steps=int(alerts.alarm.sum()),
             wastage_score=waste.score if waste and waste.level != "not available" else None,
             wastage_level=level, status=status, recent=[float(x) for x in v[-recent_steps:]],
+            last_alarm_step=int(alerts.events[-1][-1]) if alerts.events else None,
         ))
     return rows
 

@@ -152,15 +152,17 @@ def test_default_threshold_ignores_future() -> None:
 
 
 def test_uci_converter(tmp_path) -> None:
-    from scripts.prepare_uci_electricity import read_uci, select_clients, to_hourly
+    from scripts.prepare_uci_electricity import read_uci, select_clients, to_hourly, to_kwh
 
     path = tmp_path / "LD2011_2014.txt"
     path.write_text(";MT_001;MT_002\n2011-01-01 00:15:00;1,5;0,5\n2011-01-01 00:30:00;1,5;0,5\n"
                     "2011-01-01 00:45:00;1,5;0,5\n2011-01-01 01:00:00;1,5;0,5\n")
     df = read_uci(path)
     assert len(df) == 4 and list(df.columns) == ["MT_001", "MT_002"]
+    # UCI values are kW per 15 minutes: four readings of 1.5 kW are 4 x 1.5 x 0.25 = 1.5 kWh in total.
     hourly = to_hourly(df)
-    assert hourly["MT_001"].sum() == pytest.approx(6.0)
+    assert hourly["MT_001"].sum() == pytest.approx(1.5)
+    assert to_kwh(df)["MT_002"].tolist() == pytest.approx([0.125] * 4)
     assert list(select_clients(df, "MT_002", None).columns) == ["MT_002"]
     assert list(select_clients(df, None, 1).columns) == ["MT_001"]
 

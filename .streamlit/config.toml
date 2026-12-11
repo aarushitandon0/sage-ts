@@ -16,3 +16,6 @@ primaryColor = "#2DD4BF"
 
 [browser]
 gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

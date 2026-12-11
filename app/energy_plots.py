@@ -203,3 +203,137 @@ def plot_profile(profile: pd.DataFrame, channel: str) -> "plt.Figure":
     ax.legend(frameon=False)
     _style(ax)
     return fig
+
+
+# --------------------------------------------------------------------------- hybrid engine
+MAMBA_COLOR = "#2563EB"
+TRANSFORMER_COLOR = "#EA580C"
+
+
+def _expert_cmap():
+    """Blue (Mamba, g = 0) to orange (Transformer, g = 1) colour map."""
+    from matplotlib.colors import LinearSegmentedColormap
+
+    mid = "#94A3B8" if DARK else "#8B95A7"
+    return LinearSegmentedColormap.from_list("experts", [MAMBA_COLOR, mid, TRANSFORMER_COLOR])
+
+
+def plot_routing_timeline(df: pd.DataFrame, channel: str, gates: np.ndarray, burstiness: np.ndarray) -> "plt.Figure":
+    """Series coloured by the expert that handled each step, with a gate strip per layer and burstiness.
+
+    Args:
+        df: Data frame with the channel (and optional ``date``).
+        channel: Column to draw.
+        gates: (n_layers, T) per-step gates (NaN where uncovered).
+        burstiness: (T,) per-step log(1 + burstiness).
+    """
+    from matplotlib.collections import LineCollection
+
+    x = _x_axis(df)
+    xn = np.arange(len(df), dtype=float)
+    y = df[channel].to_numpy(dtype=float)
+    n_layers = gates.shape[0]
+    fig, axes = plt.subplots(2 + n_layers, 1, figsize=(12, 3.2 + 0.55 * (n_layers + 1)), sharex=True,
+                             gridspec_kw={"height_ratios": [4] + [0.6] * n_layers + [1.2]}, constrained_layout=True)
+    fig.patch.set_facecolor(SURFACE)
+    cmap = _expert_cmap()
+    g_last = np.nan_to_num(gates[-1], nan=0.5)
+    pts = np.column_stack([xn, y]).reshape(-1, 1, 2)
+    seg = np.concatenate([pts[:-1], pts[1:]], axis=1)
+    lc = LineCollection(seg, cmap=cmap, norm=plt.Normalize(0, 1), linewidths=1.8)
+    lc.set_array(g_last[:-1])
+    ax = axes[0]
+    ax.add_collection(lc)
+    ax.set_xlim(0, len(df) - 1)
+    pad = 0.05 * (np.nanmax(y) - np.nanmin(y) + 1e-9)
+    ax.set_ylim(np.nanmin(y) - pad, np.nanmax(y) + pad)
+    ax.set_ylabel(channel)
+    _style(ax)
+    for i in range(n_layers):
+        a = axes[1 + i]
+        m = a.pcolormesh(np.arange(len(df) + 1), [0, 1], gates[i][None], cmap=cmap, vmin=0, vmax=1)
+        a.set_yticks([])
+        a.set_ylabel(f"layer {i + 1}", rotation=0, ha="right", va="center", color=MUTED, fontsize=8)
+        for s in a.spines.values():
+            s.set_visible(False)
+    b = axes[-1]
+    b.fill_between(xn, np.nan_to_num(burstiness), color=WATCH, alpha=0.55, lw=0)
+    b.set_ylabel("burstiness", rotation=0, ha="right", va="center", color=MUTED, fontsize=8)
+    _style(b)
+    b.set_yticks([])
+    ticks = np.linspace(0, len(df) - 1, 7).astype(int)
+    b.set_xticks(ticks)
+    if "date" in df.columns:
+        b.set_xticklabels([pd.Timestamp(x[t]).strftime("%d %b") for t in ticks])
+    else:
+        b.set_xticklabels([str(t) for t in ticks])
+    cb = fig.colorbar(m, ax=axes[: 1 + n_layers], pad=0.01, ticks=[0, 0.5, 1])
+    cb.ax.set_yticklabels(["Mamba", "mixed", "Transformer"])
+    cb.ax.tick_params(colors=MUTED, labelsize=8)
+    return fig
+
+
+def plot_gate_vs_burst(stats_by_router: dict) -> "plt.Figure":
+    """Scatter of last-layer gate against patch burstiness, one panel per router."""
+    n = len(stats_by_router)
+    fig, axes = plt.subplots(1, n, figsize=(6 * n, 3.0), constrained_layout=True, squeeze=False)
+    fig.patch.set_facecolor(SURFACE)
+    cmap = _expert_cmap()
+    for ax, (name, s) in zip(axes[0], stats_by_router.items()):
+        k = min(len(s.patch_gate), 4000)
+        idx = np.random.default_rng(0).choice(len(s.patch_gate), k, replace=False)
+        ax.scatter(s.patch_burst[idx], s.patch_gate[idx], c=s.patch_gate[idx], cmap=cmap, vmin=0, vmax=1,
+                   s=7, alpha=0.6, linewidths=0)
+        ax.set_title(f"{name}   corr = {s.corr[-1]:+.2f}", fontsize=10, color=INK, loc="left")
+        ax.set_xlabel("patch burstiness, log(1 + score)")
+        ax.set_ylabel("gate g  (0 Mamba · 1 Transformer)")
+        ax.set_ylim(-0.03, 1.03)
+        _style(ax)
+    return fig
+
+
+def plot_leaderboard(table: pd.DataFrame, highlight: str) -> "plt.Figure":
+    """Horizontal bars of WAPE per model (calm vs bursty windows), lower is better."""
+    t = table.sort_values("WAPE", ascending=False)
+    fig, ax = _fig(12, 0.45 * len(t) + 1.0)
+    yy = np.arange(len(t))
+    h = 0.38
+    ax.barh(yy + h / 2, 100 * t["WAPE calm"], height=h, color=MAMBA_COLOR, alpha=0.85, label="calm windows")
+    ax.barh(yy - h / 2, 100 * t["WAPE bursty"], height=h, color=TRANSFORMER_COLOR, alpha=0.85, label="bursty windows")
+    ax.set_yticks(yy)
+    ax.set_yticklabels(t["model"])
+    for lab in ax.get_yticklabels():
+        if lab.get_text() == highlight:
+            lab.set_fontweight("bold")
+    ax.set_xlabel("WAPE, % of actual consumption (lower is better)")
+    ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(1.0, 1.0))
+    _style(ax)
+    ax.grid(True, axis="x", color=GRID, linewidth=0.8)
+    ax.grid(False, axis="y")
+    ax.set_axisbelow(True)
+    return fig
+
+
+def plot_outlook(df: pd.DataFrame, channel: str, point: np.ndarray, lower: np.ndarray, upper: np.ndarray,
+                 times, history: int = 168, limit: float | None = None) -> "plt.Figure":
+    """Recent history, the forecast after the last reading, its P10-P90 band and an optional demand limit."""
+    fig, ax = _fig(12, 3.4)
+    y = df[channel].to_numpy(dtype=float)[-history:]
+    if times is not None and "date" in df.columns:
+        hx = pd.to_datetime(df["date"]).to_numpy()[-history:]
+        fx = np.asarray(times)
+    else:
+        hx = np.arange(len(df) - len(y), len(df))
+        fx = np.arange(len(df), len(df) + len(point))
+    ax.plot(hx, y, color=INK, lw=1.4, label="recent readings")
+    ax.fill_between(fx, lower, upper, color=PRIMARY, alpha=0.18 if DARK else 0.14, lw=0, label="P10–P90 band")
+    ax.plot(fx, point, color=PRIMARY, lw=2.0, label="SAGE-TS forecast")
+    if limit is not None and limit > 0:
+        ax.axhline(limit, color=ALERT, ls="--", lw=1.2, label=f"demand limit {limit:,.0f}")
+        over = point > limit
+        if over.any():
+            ax.scatter(fx[over], point[over], color=ALERT, s=18, zorder=3)
+    ax.set_ylabel(channel)
+    ax.legend(loc="upper left", ncol=4, frameon=False)
+    _style(ax)
+    return fig
