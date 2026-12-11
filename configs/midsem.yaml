@@ -1,5 +1,6 @@
 # Mid-sem grid: ETTh1/ETTm1, L=96, H in {96, 192}, seeds {0, 1}, plus one long-lookback data point.
-# Run: python experiments/run_grid.py --config configs/midsem.yaml --device cuda
+# Run with the selected upgrade protocol:
+# python experiments/run_grid.py --config configs/midsem.yaml --device cuda --results-dir results/midsem --protocol results/upgrade/protocol/selected_protocol.json
 data:
   batch_size: 32
 model:

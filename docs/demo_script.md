@@ -3,13 +3,16 @@
 Run offline on CPU: `streamlit run app/streamlit_app.py`. Screen-record the same walk-through as a fallback
 (e.g. Win+G or OBS) and keep the video next to the slides.
 
-Window starts below are for the exported sample (ETTh1 test rows, channel OT). **Re-check them after you
-re-export with the final Kaggle checkpoint** (`scripts/export_demo_assets.py`), since the gates depend on the model.
+Window starts below are for the exported sample (ETTh1 test rows, channel OT). **Re-check the gate
+visuals after exporting the validation-selected upgrade checkpoint** (`scripts/export_demo_assets.py`),
+since the model now uses a load-balanced learned router and gates do not consistently follow burstiness.
 
 1. **Orient (20 s).** Open the app. Read the sidebar box: each patch is mixed between a Mamba expert (g near 0)
-   and a Transformer expert (g near 1); the gate is driven by a wavelet burstiness score of the input only.
-2. **Calm window (40 s).** Channel OT, window start 132 (calmest in the sample). Show the smooth input, the low
-   burstiness strip and (with the final model) mostly low gates. Forecast vs truth: all models track well.
+   and a Transformer expert (g near 1). The lookback-only wavelet score drives the anomaly flag; the
+   selected learned-balanced gate may not align with burstiness.
+2. **Calm window (40 s).** Channel OT, window start 132 (calmest in the sample). Show the smooth input and low
+   burstiness strip; report the gate values actually displayed rather than assuming calm patches receive low
+   gates. Compare forecast and truth as a qualitative, single-window example.
 3. **Bursty window (40 s).** Move the slider to 268 (burstiness peak, score about 10). Point at the burstiness
    strip lighting up around the jump and at the gate strips per layer. State honestly how well the gates
    line up with the burst for the model you are showing.

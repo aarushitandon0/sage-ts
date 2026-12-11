@@ -6,8 +6,9 @@ The research code and the original demo page (`app/streamlit_app.py`) are unchan
 ## 1. What the repository already has
 
 - A complete, tested research pipeline (`sage/`, `experiments/`, `scripts/`, 194 tests).
-- A trained ETTh1 SAGE-TS checkpoint (`wavelet_only` router, L = 96, H = 96) plus the two
-  single-expert baselines, exported to `app/assets/`.
+- The validation-selected Stage B ETTh1 SAGE-TS checkpoint (`learned_balanced` router, linear skip
+  path, parameter-matched; L = 96, H = 96) plus same-protocol Mamba and Transformer baselines,
+  exported to `app/assets/`.
 - A single-window Streamlit demo: forecast, burstiness strip, gate strips, threshold slider.
 - The same causal burstiness score as a label-free alarm, validated on NAB.
 
@@ -82,6 +83,8 @@ The old demo is still served by `app/streamlit_app.py`.
 
 1. The bundled checkpoint is trained on **ETTh1**, not on a building meter. Channel independence
    and RevIN let it run on any series, but forecast accuracy on uploaded data is not validated.
+   The selected router did not improve held-out ETTm1 results over Transformer-only, and its gates
+   do not consistently track burstiness; do not present them as a validated explanation.
 2. The ETTh1 sample is transformer load and oil temperature, not kWh. The consumption tab works
    on it, but the wastage tab correctly says `not available` because the values are signed. Use
    the electricity sample or an uploaded meter CSV for the wastage demo.
@@ -91,6 +94,10 @@ The old demo is still served by `app/streamlit_app.py`.
    on electricity is a Colab job, not a local one.
 
 ## 6. Screenshots
+
+Retaken after exporting the validation-selected Stage B checkpoint. They are illustrative dashboard
+screens, not forecasting evidence; the checkpoint's learned-balanced gate is not a validated
+burstiness explanation.
 
 Fleet overview, light theme (ETTh1, one status chip and one sparkline per asset):
 

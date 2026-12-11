@@ -1,8 +1,10 @@
 {
+  "router_c": null,
   "run_id": "ETTh1_transformer_only_L96_H96_s0",
   "dataset": "ETTh1",
   "model": "transformer_only",
   "router": null,
+  "tags": [],
   "L": 96,
   "H": 96,
   "seed": 0,
@@ -13,12 +15,23 @@
     "n_layers": 2,
     "d_ff": 128,
     "n_heads": 4,
-    "dropout": 0.1
+    "dropout": 0.3
   },
   "sage_cfg": {
     "use_exchange": true,
     "ent_weight": 0.01,
-    "ent_warmup_epochs": 2
+    "ent_warmup_epochs": 2,
+    "bal_weight": 0.01
+  },
+  "train_cfg": {
+    "max_epochs": 30,
+    "lr": 0.0005,
+    "weight_decay": 0.01,
+    "grad_clip": 1.0,
+    "patience": 5,
+    "lr_patience": 1,
+    "lr_factor": 0.5,
+    "max_train_batches": null
   },
   "max_rows": null
 }
